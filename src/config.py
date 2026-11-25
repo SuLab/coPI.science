@@ -468,6 +468,9 @@ class Settings(BaseSettings):
     # Messages call at the full rate (src/landscaping/batches.py), for an organization whose
     # Batches endpoint is unavailable (HIPAA-configured, measured 2026-11-16).
     landscape_batch_mode: Literal["api", "sync"] = "api"
+    # S9, the final assessment. On by default. Off (owner decision 2026-11-25, D97): no S9
+    # call is made and the pages rank opportunities by S7 alone (src/landscaping/s9_switch.py).
+    landscape_final_enabled: bool = True
     landscape_sync_concurrency: int = 4
     landscape_running_stale_minutes: int = 30
     landscape_reject_audit_size: int = 100

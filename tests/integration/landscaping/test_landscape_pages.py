@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from src.config import get_settings
 from src.models import USER_ROLE_ADMIN, USER_ROLE_MANAGER, USER_ROLE_PI, USER_ROLE_REVIEWER
 from src.models.landscape import (
     LandscapeAssessment,
@@ -23,7 +24,10 @@ from src.models.landscape import (
     LandscapeDocument,
     LandscapeEpoch,
     LandscapeExpertJudgment,
+    LandscapeIdea,
+    LandscapeOpportunity,
     LandscapeOpportunityVersion,
+    LandscapeRanking,
     LandscapeRejectAudit,
     LandscapeReviewBatch,
     LandscapeReviewBatchItem,
@@ -686,3 +690,54 @@ async def test_ask_wrapped_bold_line_keeps_paragraph_split(client, db_session):
     assert "Show the full plan" in ask
     first = ask[:ask.index("Show the full plan")]
     assert "1 month — a gate study.**" in first.replace("&#34;", '"')
+
+
+async def test_s9_off_pages_rank_by_s7_and_show_s6(client, db_session, monkeypatch):
+    """With S9 off (src/landscaping/s9_switch.py, D97) a manager's list, compact list and
+    detail page give the pairwise rank and the members' S6 records and sources, and nothing of
+    the stored S9 assessment, not even a note that one is missing; the review form refers to
+    no assessment or bot score."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    opportunity_id = await seed_landscape_opportunity(db_session)
+    keys = await db_session.scalar(
+        select(LandscapeOpportunityVersion.member_idea_keys)
+        .where(LandscapeOpportunityVersion.opportunity_id == opportunity_id)
+    )
+    ideas = (await db_session.scalars(
+        select(LandscapeIdea).where(LandscapeIdea.idea_key.in_(keys)).order_by(LandscapeIdea.idea_key)
+    )).all()
+    for position, idea in enumerate(ideas, start=3):
+        db_session.add(LandscapeRanking(epoch_id=idea.epoch_id, idea_id=idea.id, position=position))
+    await db_session.flush()
+    manager = await factories.make_user(db_session, user_role=USER_ROLE_MANAGER)
+    s9_texts = ("A gate headline", "First gate sentence", "Gate score rationale",
+                "Why this score", "Gate red flag", "Gate rationale", "a gate experiment",
+                "Gate strength", "No completed assessment", "No assessment to show",
+                'id="verdict"', 'id="scores"', 'id="gating"', 'id="evidence"', "landscape-tiles",
+                "landscape-band-legend", 'id="landscape-sort"', "All assessed")
+
+    for path in (f"{_LIST}?view=current", f"{_LIST}?view=current&cards=compact"):
+        page = (await _get(client, manager, path)).text
+        assert "Gate programme" in page and "Rank 3" in page, path
+        assert "pairwise-ranking order" in page, path
+        assert not [t for t in s9_texts if t in page], path
+    page = (await _get(client, manager, f"{_LIST}?view=current")).text
+    assert "Gate second S6 summary." in page and "Gate fibrosis kinase study" in page
+    assert "In-depth analysis" in page
+
+    page = (await _get(client, manager, f"{_LIST}/{opportunity_id}")).text
+    assert "Rank 3" in page and "in the pairwise ranking" in page
+    assert "Gate second S6 summary." in page and "Gate liability reason." in page
+    assert "landscape-review-form" in page
+    for text in ("BlackbirdBot did not score this", "BlackbirdBot scored",
+                 "BlackbirdBot's own summary", "the assessment got wrong", *s9_texts):
+        assert text not in page, text
+
+    # Retired: no rank (its ideas' positions belong to whatever took them over), and the
+    # retirement note promises no assessment.
+    opportunity = await db_session.get(LandscapeOpportunity, opportunity_id)
+    opportunity.retired_at = datetime.now(UTC)
+    await db_session.flush()
+    page = (await _get(client, manager, f"{_LIST}/{opportunity_id}")).text
+    assert "This opportunity has been retired." in page and "Rank 3" not in page
+    assert "Its page shows its last assessment" not in page

@@ -13,6 +13,7 @@ import zlib
 
 import pytest
 
+from src.config import get_settings
 from src.models import USER_ROLE_ADMIN, USER_ROLE_MANAGER, USER_ROLE_PI, USER_ROLE_REVIEWER
 from src.web import help_pages
 from tests import factories
@@ -173,3 +174,17 @@ async def test_shot_route_audience(client, db_session, shots):
 async def test_shot_route_anonymous_has_no_next(client, shots):
     r = await client.get("/help/shots/a.png", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/login"
+
+
+async def test_landscape_help_notes_s9_off(client, db_session, monkeypatch):
+    """With S9 off (D97, src/landscaping/s9_switch.py) the Landscape help page and both
+    Landscape tutorial steps say the final assessment is switched off; with it on, none does."""
+    (manager,) = await _ids(db_session, USER_ROLE_MANAGER)
+    paths = ("/help/landscape", "/help/tutorials/manager/11", "/help/tutorials/reviewer/9")
+    for path in paths:
+        r = await client.get(path, headers=auth_headers(manager))
+        assert r.status_code == 200 and "No final assessment on this site" not in r.text, path
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    for path in paths:
+        r = await client.get(path, headers=auth_headers(manager))
+        assert r.status_code == 200 and "No final assessment on this site" in r.text, path

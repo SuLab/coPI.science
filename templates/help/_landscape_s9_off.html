@@ -1,0 +1,19 @@
+{# Shown on the Landscape help pages while S9 is off (`landscape_final_enabled()` false,
+   src/landscaping/s9_switch.py, D97): the pages describe the assessment, which is then absent. #}
+{% from "help/_callouts.html" import note %}
+{% if not landscape_final_enabled() %}
+{% call note("No final assessment on this site") %}
+<p>The final assessment is switched off, so BlackbirdBot writes no assessment of an
+opportunity. A card shows the opportunity's label, its <strong>Rank</strong> and its ideas'
+one-line summaries; the full card and the opportunity's page add each idea's in-depth analysis
+and its sources. The rank is the best position of the opportunity's ideas in the pipeline's
+pairwise ranking, 1 the strongest (an idea not yet compared keeps its triage rank); a retired
+opportunity shows none. <strong>All assessed</strong> is called <strong>All</strong> and lists
+every opportunity.</p>
+<p>What these pages say about the assessment does not apply: the recommendation, score and
+band, <strong>Why this score</strong>, the verdict, gates, scores and rationale, the count tiles,
+the Score and Recommendation sorts, the notes that an assessment is missing or has changed since
+your decision, <strong>History</strong>, blind batches, expert samples and the chat. The
+batches, the quick decision, the review and the deal-breakers work as described.</p>
+{% endcall %}
+{% endif %}

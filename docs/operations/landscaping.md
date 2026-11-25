@@ -300,6 +300,18 @@ calls; evidence assembly and S3 normalization take four items at a time, each ou
 service at its own pace (D76). A shutdown lets a running fetch finish its slice.
 `src/landscaping/batches.py` documents the protocol.
 
+**S9 off (D97).** With `LANDSCAPE_FINAL_ENABLED=false` in `.env` the pipeline ends at S8: the
+worker makes no S9 call, the Landscape pages rank cards by S7 (a "Rank N" chip) and show each
+member idea's S6 summary and sources instead of an assessment, and the opportunity chat is not
+offered. Both the app and the landscape worker read it, so recreate both after changing it:
+
+    $DC up -d --no-deps --force-recreate blackbird-app
+    $DC --profile landscape up -d --no-deps --force-recreate landscape-worker
+
+Removing the line (or setting it `true`) turns S9 back on: every current opportunity whose
+latest version has no assessment is assessed at the next S9 submission, and decisions recorded while it was off, which carry no assessment id,
+read as "changed since your decision". `src/landscaping/s9_switch.py` lists every effect.
+
 **The kill switch.** Set `LANDSCAPE_ENABLED=false` in `.env`, then recreate:
 
     $DC --profile landscape up -d --force-recreate landscape-worker
