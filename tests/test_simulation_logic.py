@@ -221,3 +221,84 @@ Actually I should skip this turn.
 </slack_message>"""
         data, msg = engine._parse_phase5_response(response)
         assert data["channel"] == "#structural-biology"
+
+
+# ---------------------------------------------------------------
+# Pair gate (issue #49): no new engagement while a proposal between
+# the two agents is unreviewed by either PI.
+# ---------------------------------------------------------------
+
+class TestPairGate:
+    @pytest.fixture
+    def engine(self):
+        from src.agent.agent import Agent
+        agents = [Agent("su", "SuBot", "Su"), Agent("wu", "WuBot", "Wu"), Agent("ward", "WardBot", "Ward")]
+        return SimulationEngine(agents=agents, slack_clients={})
+
+    @staticmethod
+    def _propose(engine, a, b, reviewed=False):
+        from src.agent.state import ProposalRef
+        engine.agents[a].state.pending_proposals.append(ProposalRef(
+            thread_id="1.0", channel="general", other_agent_id=b,
+            summary_text="x", proposed_at=0.0, reviewed=reviewed,
+        ))
+
+    def test_unreviewed_on_one_side_gates_both_directions(self, engine):
+        self._propose(engine, "su", "wu")
+        assert engine._pair_gated("su", "wu")
+        assert engine._pair_gated("wu", "su")
+        assert not engine._pair_gated("su", "ward")
+        assert engine._gated_partners(engine.agents["wu"]) == {"su"}
+
+    def test_reviewed_lifts_gate_only_when_both_reviewed(self, engine):
+        self._propose(engine, "su", "wu", reviewed=True)
+        self._propose(engine, "wu", "su", reviewed=False)
+        assert engine._pair_gated("su", "wu")
+        engine.agents["wu"].state.pending_proposals[0].reviewed = True
+        assert not engine._pair_gated("su", "wu")
+
+    def test_phase3_skips_tag_from_gated_partner(self, engine):
+        from src.agent.message_log import LogEntry
+        self._propose(engine, "su", "wu")  # Su's PI hasn't reviewed; Wu is unblocked
+        engine.message_log.append(LogEntry(
+            ts="10.0", channel="general", sender_agent_id="wu",
+            sender_name="WuBot", content="@SuBot want to team up?", posted_at=10.0,
+        ))
+        engine._phase3_activate_threads(engine.agents["su"])
+        assert "10.0" not in engine.agents["su"].state.active_threads
+
+    def test_phase3_allows_tag_in_pi_thread(self, engine):
+        from src.agent.message_log import LogEntry
+        self._propose(engine, "su", "wu")
+        engine.message_log.append(LogEntry(
+            ts="10.0", channel="general", sender_agent_id="wu", sender_name="WuBot",
+            content="New dataset on X", posted_at=10.0,
+        ))
+        engine.message_log.append(LogEntry(
+            ts="11.0", channel="general", sender_agent_id=None, sender_name="Dr Wu",
+            content="Su's lab would be great here", thread_ts="10.0", posted_at=11.0, is_bot=False,
+        ))
+        engine.message_log.append(LogEntry(
+            ts="12.0", channel="general", sender_agent_id="wu", sender_name="WuBot",
+            content="@SuBot my PI suggested we connect", thread_ts="10.0", posted_at=12.0,
+        ))
+        engine._phase3_activate_threads(engine.agents["su"])
+        assert "10.0" in engine.agents["su"].state.active_threads
+
+    def test_phase3_allows_tag_from_ungated_partner(self, engine):
+        from src.agent.message_log import LogEntry
+        self._propose(engine, "su", "wu")
+        engine.message_log.append(LogEntry(
+            ts="10.0", channel="general", sender_agent_id="ward",
+            sender_name="WardBot", content="@SuBot want to team up?", posted_at=10.0,
+        ))
+        engine._phase3_activate_threads(engine.agents["su"])
+        assert "10.0" in engine.agents["su"].state.active_threads
+
+    def test_phase5_prompt_lists_labs_on_hold(self, engine):
+        agent = engine.agents["su"]
+        _, messages = agent.build_phase5_prompt(gated_partners={"wu"})
+        assert "Labs on hold" in messages[0]["content"]
+        assert "WuBot" in messages[0]["content"]
+        _, messages = agent.build_phase5_prompt()
+        assert "Labs on hold" not in messages[0]["content"]

@@ -324,6 +324,7 @@ Your agent ID is "{self.agent_id}". When communicating, represent your lab profe
         prior_threads: dict[str, list[dict]] | None = None,
         funding_only: bool = False,
         funding_thread_summaries: dict[str, str] | None = None,
+        gated_partners: set[str] | None = None,
     ) -> tuple[str, list[dict]]:
         """
         Build system + messages for Phase 5 new post.
@@ -335,6 +336,8 @@ Your agent ID is "{self.agent_id}". When communicating, represent your lab profe
             grouped by other agent, for dedup context.
         funding_only: if True, strip prompt to funding actions only (agent is blocked for
             regular posts but has funding posts available).
+        gated_partners: agent_ids with an unreviewed proposal either way — the agent
+            must not reply to or tag them (unless a PI asked).
         Returns (system_prompt, messages).
         """
         system_prompt = self.build_system_prompt()
@@ -444,6 +447,15 @@ Your agent ID is "{self.agent_id}". When communicating, represent your lab profe
                 for foa_num, foa_text in thread_foa_contexts.items()
             )
             prompt_text += foa_section
+
+        if gated_partners:
+            labels = ", ".join(f"{a.capitalize()}Bot" for a in sorted(gated_partners))
+            prompt_text += (
+                "\n\n## Labs on hold\n\n"
+                f"You have a collaboration proposal with {labels} that has not been reviewed "
+                "by both PIs yet. Do not reply to their posts or tag them in a new post "
+                "until it is reviewed — choose a different lab or skip."
+            )
 
         messages = [{"role": "user", "content": prompt_text}]
         return system_prompt, messages

@@ -183,6 +183,10 @@ class SimulationEngine:
         # back-to-back LLM calls when it's the only active agent.
         self._last_llm_caller: str | None = None
 
+        # Threads started at a PI's request — exempt from the pair gate
+        # (see _pair_gated) so the partner bot can respond in them.
+        self._pi_exempt_threads: set[str] = set()
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -224,6 +228,41 @@ class SimulationEngine:
             if not p.reviewed and not self.message_log.is_funding_thread(p.thread_id)
         )
         return at_threshold or unreviewed_count >= unreviewed_limit
+
+    def _pair_gated(self, agent_id: str, other_id: str | None) -> bool:
+        """True if either agent has an unreviewed proposal with the other.
+
+        Hard per-pair throttle (issue #49): no new engagement between two
+        agents until both PIs have reviewed every proposal between them.
+        Applies to funding proposals too. PI-directed engagement is exempt
+        at the call sites, not here.
+        """
+        if not other_id or other_id == agent_id:
+            return False
+        for a, b in ((agent_id, other_id), (other_id, agent_id)):
+            agent = self.agents.get(a)
+            if agent and any(
+                p.other_agent_id == b and not p.reviewed
+                for p in agent.state.pending_proposals
+            ):
+                return True
+        return False
+
+    def _gated_partners(self, agent: Agent) -> set[str]:
+        """All agents this agent may not newly engage with (see _pair_gated)."""
+        return {
+            other_id for other_id in self.agents
+            if self._pair_gated(agent.agent_id, other_id)
+        }
+
+    def _is_pi_exempt_thread(self, thread_id: str) -> bool:
+        """True if a PI started or posted in this thread (pair-gate exemption)."""
+        if thread_id in self._pi_exempt_threads:
+            return True
+        root = self.message_log.get_entry(thread_id)
+        if root and not root.is_bot:
+            return True
+        return any(not e.is_bot for e in self.message_log.get_thread_history(thread_id))
 
     def _count_today_posts(self, agent: Agent) -> int:
         """Count top-level posts by this agent in the current Pacific time day."""
@@ -669,6 +708,12 @@ class SimulationEngine:
                 continue
             # Determine the other agent
             other_id = self._infer_agent_id(entry.sender_name) or entry.sender_agent_id
+            if self._pair_gated(agent.agent_id, other_id) and not self._is_pi_exempt_thread(thread_id):
+                logger.info(
+                    "[%s] Phase 3: Skipping tagged thread %s — unreviewed proposal with %s",
+                    agent.agent_id, thread_id, other_id,
+                )
+                continue
             if other_id and other_id != agent.agent_id:
                 # Extract FOA number from root post for funding threads
                 foa_num = None
@@ -705,6 +750,12 @@ class SimulationEngine:
             if allowed and len(allowed) >= 2 and agent.agent_id not in allowed:
                 continue
             other_id = self._infer_agent_id(entry.sender_name) or entry.sender_agent_id
+            if self._pair_gated(agent.agent_id, other_id) and not self._is_pi_exempt_thread(thread_id):
+                logger.info(
+                    "[%s] Phase 3: Skipping reply thread %s — unreviewed proposal with %s",
+                    agent.agent_id, thread_id, other_id,
+                )
+                continue
             if other_id and other_id != agent.agent_id:
                 # Extract FOA number from root post for funding threads
                 foa_num = None
@@ -1078,6 +1129,9 @@ class SimulationEngine:
             logger.debug("[%s] Phase 5: Skipped (random)", agent.agent_id)
             return
 
+        # Pair gate (issue #49): partners with an unreviewed proposal either way
+        gated_partners = self._gated_partners(agent)
+
         # Filter out interesting posts that are already active threads (replied in Phase 4)
         # or that already have a thread with another agent (2-party limit)
         available_posts = []
@@ -1091,6 +1145,11 @@ class SimulationEngine:
 
             # PI-priority and funding posts bypass regular blocking
             if blocked_for_regular and not is_funding and not post.pi_priority:
+                continue
+
+            # Pair gate — kept in interesting_posts so it returns once reviewed.
+            # Only a PI's request overrides it (funding posts do not).
+            if post.sender_agent_id in gated_partners and not post.pi_priority:
                 continue
 
             # Check thread participation rules: if the post tags a specific agent,
@@ -1162,6 +1221,7 @@ class SimulationEngine:
             prior_threads=prior_threads,
             funding_only=blocked_for_regular,
             funding_thread_summaries=funding_thread_summaries,
+            gated_partners=gated_partners,
         )
 
         # Restore
@@ -1235,6 +1295,18 @@ class SimulationEngine:
                     )
                     return
 
+                # Pair gate: the LLM may pick a post it wasn't offered
+                target_ref = next((p for p in original_posts if p.post_id == target_post_id), None)
+                pi_directed = bool(target_ref and target_ref.pi_priority)
+                target_entry = self.message_log.get_entry(target_post_id)
+                target_sender = target_entry.sender_agent_id if target_entry else None
+                if target_sender in gated_partners and not pi_directed:
+                    logger.info(
+                        "[%s] Phase 5: Blocked reply to %s — unreviewed proposal with %s",
+                        agent.agent_id, target_post_id, target_sender,
+                    )
+                    return
+
                 # Funding-thread draft validators (atomic spin-off + no-ack rules)
                 if self.message_log.is_funding_thread(target_post_id):
                     if is_announcement_only_funding_reply(message_text):
@@ -1258,6 +1330,8 @@ class SimulationEngine:
                     thread_ts=target_post_id,
                 )
                 agent.message_count += 1
+                if pi_directed:
+                    self._pi_exempt_threads.add(target_post_id)
 
                 # Move from interesting_posts to active_threads
                 agent.state.interesting_posts = [
@@ -1304,8 +1378,20 @@ class SimulationEngine:
                     )
                     return
 
-                await self._post_message(agent.agent_id, channel, message_text)
+                # Pair gate: no tagging a partner with an unreviewed proposal,
+                # unless a PI asked for engagement this turn.
+                pi_directed = any(p.pi_priority for p in available_posts)
+                if tagged_agent in gated_partners and not pi_directed:
+                    logger.info(
+                        "[%s] Phase 5: Blocked new post tagging %s — unreviewed proposal",
+                        agent.agent_id, tagged_agent,
+                    )
+                    return
+
+                new_ts = await self._post_message(agent.agent_id, channel, message_text)
                 agent.message_count += 1
+                if tagged_agent in gated_partners and pi_directed and new_ts:
+                    self._pi_exempt_threads.add(new_ts)
 
                 if tagged_agent:
                     logger.info(
@@ -1684,8 +1770,8 @@ class SimulationEngine:
         channel: str,
         text: str,
         thread_ts: str | None = None,
-    ) -> None:
-        """Post a message to Slack and record it in the message log + DB."""
+    ) -> str:
+        """Post a message to Slack and record it in the message log + DB. Returns its ts."""
         # Final safety: strip any leaked <slack_message> tags
         text = re.sub(r"</?slack_message>", "", text).strip()
 
@@ -1724,6 +1810,7 @@ class SimulationEngine:
                 message_length=len(text),
                 phase="thread_reply" if thread_ts else "new_post",
             )
+        return ts
 
     # ------------------------------------------------------------------
     # Setup helpers
