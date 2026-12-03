@@ -178,7 +178,8 @@ async def test_shot_route_anonymous_has_no_next(client, shots):
 
 async def test_landscape_help_notes_s9_off(client, db_session, monkeypatch):
     """With S9 off (D97, src/landscaping/s9_switch.py) the Landscape help page and both
-    Landscape tutorial steps say the final assessment is switched off; with it on, none does."""
+    Landscape tutorial steps say the final assessment is switched off; with it on, none does.
+    With it off the help page also says blind batches and expert samples still run (D98, D99)."""
     (manager,) = await _ids(db_session, USER_ROLE_MANAGER)
     paths = ("/help/landscape", "/help/tutorials/manager/11", "/help/tutorials/reviewer/9")
     for path in paths:
@@ -188,3 +189,8 @@ async def test_landscape_help_notes_s9_off(client, db_session, monkeypatch):
     for path in paths:
         r = await client.get(path, headers=auth_headers(manager))
         assert r.status_code == 200 and "No final assessment on this site" in r.text, path
+    # Blind batches and the expert sample still run with S9 off (D98, D99).
+    r = await client.get("/help/landscape", headers=auth_headers(manager))
+    assert "Every fourth batch is still blind" in r.text
+    assert "in-depth analyses" in r.text
+    assert "blind batches, expert samples" not in r.text

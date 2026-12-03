@@ -312,6 +312,12 @@ Removing the line (or setting it `true`) turns S9 back on: every current opportu
 latest version has no assessment is assessed at the next S9 submission, and decisions recorded while it was off, which carry no assessment id,
 read as "changed since your decision". `src/landscaping/s9_switch.py` lists every effect.
 
+Blind batches and the expert sample run with S9 off too (D98, D99): every fourth batch is blind,
+its probes ready once their S6 has passed, and an expert's judgment is compared with the S6 record
+stored at the draw. The result appears among the pipeline page's metrics as "expert agreement
+s6". Migration 0079 (`landscape_expert_judgments.landscape_deep_id`) must run before any image
+that contains it serves, since the landscape pages read that table on every load.
+
 **The kill switch.** Set `LANDSCAPE_ENABLED=false` in `.env`, then recreate:
 
     $DC --profile landscape up -d --force-recreate landscape-worker

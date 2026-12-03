@@ -1,5 +1,6 @@
 {# Shown on the Landscape help pages while S9 is off (`landscape_final_enabled()` false,
-   src/landscaping/s9_switch.py, D97): the pages describe the assessment, which is then absent. #}
+   src/landscaping/s9_switch.py, D97): the pages describe the assessment, which is then absent;
+   blind batches and the expert sample still run, against the in-depth analysis (D98, D99). #}
 {% from "help/_callouts.html" import note %}
 {% if not landscape_final_enabled() %}
 {% call note("No final assessment on this site") %}
@@ -13,7 +14,10 @@ every opportunity.</p>
 <p>What these pages say about the assessment does not apply: the recommendation, score and
 band, <strong>Why this score</strong>, the verdict, gates, scores and rationale, the count tiles,
 the Score and Recommendation sorts, the notes that an assessment is missing or has changed since
-your decision, <strong>History</strong>, blind batches, expert samples and the chat. The
-batches, the quick decision, the review and the deal-breakers work as described.</p>
+your decision, <strong>History</strong> and the chat. The batches, the quick decision, the
+review and the deal-breakers work as described.</p>
+<p>Every fourth batch is still blind: its cards are shuffled and show no rank until you decide,
+and two of them come from just below the cut. An expert's calls are compared with the ideas'
+in-depth analyses instead of an assessment.</p>
 {% endcall %}
 {% endif %}
