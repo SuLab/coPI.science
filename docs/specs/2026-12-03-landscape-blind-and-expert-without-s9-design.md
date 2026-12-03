@@ -34,7 +34,9 @@ Goals:
   makes the calls a card shows; the same form, hiding and report groups as before.
 - G3. With S9 off, expert judgments join the regression set and can hold a candidate epoch
   that changes S6, as they could hold one that changed S9.
-- G4. With S9 on, behaviour is exactly as at `ccb73a76`.
+- G4. With S9 on, behaviour is exactly as at `ccb73a76` for S9-based work. (Amended after
+  the audit: S6-based judgments made while S9 was off stay compared with S6 if S9 is turned
+  back on, and the pipeline metrics always carry `expert_agreement_s6`; see §9.)
 - G5. The help pages, the parent spec, the runbook and the "Landscaping Feedback Loops"
   graphic (artifact 2rS9A267ueCFkq18kmvSrL) say what the code does.
 
@@ -225,3 +227,30 @@ completeness and correctness against this document.
 
 Function and test names, exact report field names beyond those above, migration file name and
 index name, test layout, and the D-row wording.
+
+## 9. Amendments after the implementation audit (2026-12-03)
+
+The plan audit and the semantic review of the implementation found these; each is fixed in
+code and tested:
+
+- **A1. Probes join the expert pool only once their blind batch is superseded.** The S6
+  report splits recommendations by in-cut against probe; a probe drawn from an open blind
+  batch would let a viewer of the metrics tell a card of that batch is a probe (F2).
+- **A2. A probe switches to the active epoch only once its idea has a passed S6 at its
+  current version there** (C5 tightened). An activation does not wait for probes' S6 (C4), so
+  while that S6 is pending, gated out or failed the probe keeps its version epoch's passed S6
+  instead of showing none beside in-cut cards that all have one.
+- **A3. An expert is never drawn an item they were drawn before, any quarter** (with S9 off):
+  after submitting they have seen the pipeline's calls on it, and a second judgment would
+  count one expert's call twice. With S9 on the earlier rule (D63) is unchanged.
+- **A4. The S9 `expert` regression kind never takes an S6-based judgment** (it is an
+  `expert_deep` item instead).
+- **A5. The S6 report reads older bare-string `flags_reviewed` entries**, counts judgments
+  whose compared record is gone (`record_gone`), and runs a fixed number of queries.
+- **A6. Words:** every card of an open blind batch shows no rank until a later batch
+  supersedes it (not "until you decide"); D99 states the S9-on effects.
+
+Residual, accepted: version times are the database's transaction time and `submitted_at` the
+app's clock, so a judgment submitted while an activation transaction was open can be left out
+as `card_changed` (the safe direction).
+

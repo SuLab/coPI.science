@@ -969,9 +969,12 @@ async def test_probe_members_resolve_in_shown_assessments_epoch(db_session):
     assert shown["rank"] == 3
 
 
-async def _retired_probe(db, *, in_active: bool) -> tuple[_Card, dict]:
+async def _retired_probe(
+    db, *, in_active: bool, active_status: str = "done"
+) -> tuple[_Card, dict]:
     """A probe whose version belongs to a retired epoch (``RETIRED-S6-SUMMARY``), its idea
-    re-made in the active epoch with a done S6 (``ACTIVE-S6-SUMMARY``) when `in_active`, in an
+    re-made in the active epoch with an S6 of `active_status` (``ACTIVE-S6-SUMMARY``) when
+    `in_active`, in an
     issued blind batch beside one in-cut card of the active epoch. Returns the probe and its
     ideas by epoch id."""
     retired = await _epoch(db, "retired")
@@ -990,8 +993,8 @@ async def _retired_probe(db, *, in_active: bool) -> tuple[_Card, dict]:
         db.add(idea)
         await db.flush()
         db.add(LandscapeDeep(
-            idea_id=idea.id, idea_version="v1", epoch_id=epoch.id, status="done",
-            summary=summary,
+            idea_id=idea.id, idea_version="v1", epoch_id=epoch.id,
+            status=active_status if epoch is active else "done", summary=summary,
         ))
         ideas[epoch.id] = idea
     opp = LandscapeOpportunity(id=uuid.uuid4(), version_counter=1)
@@ -1034,6 +1037,23 @@ async def test_s9_off_probe_members_fall_back_to_version_epoch(db_session, monke
     """S9 off: a probe whose idea the active epoch does not hold reads its version's epoch."""
     monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
     probe, _ = await _retired_probe(db_session, in_active=False)
+    manager = await make_user(db_session, user_role=USER_ROLE_MANAGER)
+
+    assert await _probe_summaries(db_session, manager, probe) == (
+        "RETIRED-S6-SUMMARY", "RETIRED-S6-SUMMARY",
+    )
+
+
+@pytest.mark.parametrize("active_status", ["pending", "excluded:deep_gate", "failed:errored"])
+async def test_s9_off_probe_keeps_version_epoch_until_active_s6_passes(
+    db_session, monkeypatch, active_status,
+):
+    """S9 off: an activation does not wait for probes' S6 (design C4), so while the active
+    epoch's S6 of the probe idea is pending, gated out or failed, the probe keeps its version
+    epoch's passed S6. Otherwise it would show no S6 at all beside in-cut cards that all have
+    one, which would mark it in an open blind batch."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    probe, _ = await _retired_probe(db_session, in_active=True, active_status=active_status)
     manager = await make_user(db_session, user_role=USER_ROLE_MANAGER)
 
     assert await _probe_summaries(db_session, manager, probe) == (

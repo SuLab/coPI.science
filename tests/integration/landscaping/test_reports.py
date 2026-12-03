@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.landscaping import ledger, reports
@@ -387,6 +388,35 @@ def test_s6_agreement_with_no_shared_key_does_not_agree():
                       "gate_diffs": {}, "deal_breaker_diffs": {}}
     empty = reports.s6_agreement(LandscapeExpertJudgment(), record)
     assert (empty["gates"], empty["scores"], empty["deal_breakers"]) == (False, False, False)
+
+
+def test_s6_agreement_reads_bare_string_flags_of_older_rows():
+    """Older S6 rows store a deal-breaker call as a bare status string (as
+    ``landscape_view._review_status`` reads them); the comparison reads it the same way."""
+    record = LandscapeDeep(gating={}, provisional_scores={},
+                           flags_reviewed={"invented_flag_a": "cleared",
+                                           "invented_flag_b": {"status": "confirmed"}})
+    judgment = LandscapeExpertJudgment(deal_breakers={"invented_flag_a": "confirmed",
+                                                      "invented_flag_b": "confirmed"})
+    result = reports.s6_agreement(judgment, record)
+    assert result["deal_breakers"] is False
+    assert result["deal_breaker_diffs"] == {"invented_flag_a": ["confirmed", "cleared"]}
+
+
+async def test_expert_s6_record_gone_is_counted(db_factory):
+    """A submitted judgment whose compared S6 record was deleted (the reference is set NULL)
+    is not silently dropped: it adds to ``record_gone``."""
+    async with db_factory() as db:
+        gone = await _s6_item(db)
+        await db.execute(
+            delete(LandscapeDeep).where(LandscapeDeep.id == gone.landscape_deep_id)
+        )
+        await _s6_item(db)
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    stats = metrics["expert_agreement_s6"]["independent"]
+    assert stats["record_gone"] == 1
+    assert stats["items"] == 1
 
 
 async def test_expert_s6_agreement_counts_and_rates(db_factory):

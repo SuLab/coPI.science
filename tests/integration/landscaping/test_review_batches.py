@@ -968,8 +968,98 @@ async def test_s9_off_pool_takes_issued_probes_only(db_factory, monkeypatch):
 
     assert await _pool(db_factory, epoch) == {}
 
-    await _issue_directly(db_factory, week(1), probe)
+    # Issued as a probe of a blind batch: kept out while that batch is the newest (F2), since
+    # the S6 report's in-cut/probe split would otherwise tell an expert their card is a probe.
+    batch_id = await _batch(db_factory, week(1), blind=True)
+    async with db_factory() as db:
+        db.add(LandscapeReviewBatchItem(
+            batch_id=batch_id, opportunity_id=probe, is_probe=True, position=1,
+        ))
+        await db.commit()
+    assert await _pool(db_factory, epoch) == {}
+
+    await _batch(db_factory, week(2))
     assert await _pool(db_factory, epoch) == {probe: await _deep_id(db_factory, ideas[5].id)}
+
+
+@pytest.mark.asyncio
+async def test_s9_off_pool_retired_epoch_probe_takes_the_record_the_page_shows(
+    db_factory, monkeypatch,
+):
+    """S9 off (C5): a probe is not re-made at activation, so its version can belong to a
+    retired epoch while its idea is re-made, with a passed S6, in the active epoch. The pool
+    stores the active epoch's record, the one the page shows for it (``member_deep``)."""
+    from src.services.landscape_view import member_deep
+
+    _s9_off(monkeypatch)
+    retired = await _epoch(db_factory, "retired")
+    active = await _epoch(db_factory)
+    key = f"biology;invented-rb-{next(_counter)}"
+    async with db_factory() as db:
+        made = {}
+        for epoch_id in (retired, active):
+            idea = LandscapeIdea(
+                id=uuid.uuid4(), epoch_id=epoch_id, idea_key=key, idea_type="biology",
+                direction="inhibit", targets=[{"hgnc_id": "HGNC:90001", "symbol": "INVRB"}],
+                disease={"mondo_id": "MONDO:9999999", "label": "invented fibrosis"},
+                version_hash="v1",
+            )
+            db.add(idea)
+            await db.flush()
+            db.add(LandscapeDeep(idea_id=idea.id, idea_version="v1", epoch_id=epoch_id,
+                                 status="done"))
+            made[epoch_id] = idea.id
+        probe = LandscapeOpportunity(id=uuid.uuid4(), version_counter=1)
+        db.add(probe)
+        await db.flush()
+        db.add(LandscapeOpportunityVersion(
+            opportunity_id=probe.id, version=1, epoch_id=retired, member_idea_keys=[key],
+            label="Invented probe", status="done", is_probe=True,
+        ))
+        await db.commit()
+    batch_id = await _batch(db_factory, week(1), blind=True)
+    async with db_factory() as db:
+        db.add(LandscapeReviewBatchItem(
+            batch_id=batch_id, opportunity_id=probe.id, is_probe=True, position=1,
+        ))
+        await db.commit()
+    await _batch(db_factory, week(2))
+
+    pool = await _pool(db_factory, active)
+
+    async with db_factory() as db:
+        shown = await member_deep(db, await db.get(LandscapeIdea, made[active]))
+    assert pool == {probe.id: shown.id}
+    assert shown.epoch_id == active
+
+
+@pytest.mark.asyncio
+async def test_s9_off_expert_never_redrawn_an_earlier_item(db_factory, monkeypatch):
+    """S9 off: an item an expert was drawn before, any quarter, is not drawn for them again:
+    after submitting they have seen S6's calls on it, and a second judgment would count one
+    expert's call twice."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 12, k=12)
+    await _cards(db_factory, epoch, ideas, assessed=False)
+    (expert,) = await _users(db_factory, "Invented Expert Larch")
+    await _set_experts(db_factory, [str(expert.id)])
+    first = await review_batches.expert_sample(db_factory, quarter="2026-Q4")
+    async with db_factory() as db:
+        drawn = set((await db.scalars(
+            select(LandscapeExpertJudgment.opportunity_id)
+            .where(LandscapeExpertJudgment.id.in_(first))
+        )).all())
+
+    second = await review_batches.expert_sample(db_factory, quarter="2027-Q1")
+
+    async with db_factory() as db:
+        again = set((await db.scalars(
+            select(LandscapeExpertJudgment.opportunity_id)
+            .where(LandscapeExpertJudgment.id.in_(second))
+        )).all())
+    assert len(first) == 10 and drawn
+    assert again and not (again & drawn)
 
 
 @pytest.mark.asyncio

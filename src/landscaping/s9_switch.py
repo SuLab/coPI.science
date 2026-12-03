@@ -12,8 +12,9 @@ because Scripps does not evaluate opportunities the way the S9 rubric does; prod
   from cut ranks K+1 to 5K are mixed in and the batch is shuffled, a probe being ready once
   its idea has a passed (``done`` or ``rescued``) S6 at its current version, and a week whose
   probes are not ready is a normal batch with the next one blind (``review_batches``);
-- the quarterly expert sample (D99) draws from cards with exactly one idea and from issued
-  probes, each with a passed S6 at its current version, and stores that S6 record
+- the quarterly expert sample (D99) draws from cards with exactly one idea and from probes
+  whose blind batch a later batch has superseded, each with a passed S6 at its current
+  version, never an item the expert was drawn before, and stores that S6 record
   (``landscape_expert_judgments.landscape_deep_id``); the expert's gates, dimension scores
   (within 1) and deal-breakers are compared with it and the recommendation is counted per
   value, in-cut apart from probes; a judgment whose card changed ideas before submission is
@@ -27,9 +28,10 @@ because Scripps does not evaluate opportunities the way the S9 rubric does; prod
   (``eval.regression``);
 - the pages read no S9 row: a card is its S8 label, its S7 rank and its members' S6
   records and sources, and nothing says an assessment is missing (``landscape_view``); a
-  blind card hides its rank and its S6 provisional scores and rationales until the viewer
-  decides, and a probe's ideas are read in the active epoch when it holds them, so a probe
-  shows the same epoch's S6 as its in-cut neighbours.
+  blind card hides its S6 provisional scores and rationales until the viewer decides, every
+  card of an open blind batch shows no rank until a later batch supersedes it (F2), and a
+  probe's ideas are read in the active epoch once its idea has a passed S6 at its current
+  version there, so a probe shows the same epoch's S6 as its in-cut neighbours.
 
 S9 rows already stored are kept, unread. A local (sync-mode) S9 batch still in flight when
 the worker restarts with S9 off is released by the restart, as any local batch is, and its

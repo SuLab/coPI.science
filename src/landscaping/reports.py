@@ -15,6 +15,7 @@ import json
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -450,9 +451,15 @@ def _is_number(value: object) -> bool:
 
 
 def _flag_statuses(flags: dict | None) -> dict:
-    """S6's ``flags_reviewed`` as {deal-breaker key: status}; malformed entries are left out."""
-    return {key: entry["status"] for key, entry in (flags or {}).items()
-            if isinstance(entry, dict) and "status" in entry}
+    """S6's ``flags_reviewed`` as {deal-breaker key: status}: each entry is
+    ``{"status", "reason"}``, or a bare status string on older rows (as
+    ``landscape_view._review_status`` reads them); malformed entries are left out."""
+    out = {}
+    for key, entry in (flags or {}).items():
+        status = entry.get("status") if isinstance(entry, dict) else entry
+        if isinstance(status, str):
+            out[key] = status
+    return out
 
 
 def _diffs(expert: dict, s6: dict) -> dict[str, list]:
@@ -497,19 +504,32 @@ async def _card_at_submission(
     if judgment.submitted_at is None:
         return None
     V = LandscapeOpportunityVersion
-    version = await db.scalar(
-        select(V).where(V.opportunity_id == judgment.opportunity_id,
-                        V.created_at <= judgment.submitted_at)
-        .order_by(V.created_at.desc(), V.version.desc()).limit(1)
-    )
-    if version is None:
-        return None
+    versions = (await db.scalars(
+        select(V).where(V.opportunity_id == judgment.opportunity_id)
+    )).all()
     idea_key = await db.scalar(
         select(LandscapeIdea.idea_key).where(LandscapeIdea.id == record.idea_id)
     )
-    if idea_key is None or version.member_idea_keys != [idea_key]:
+    return _unchanged_card(judgment, versions, idea_key)
+
+
+def _unchanged_card(
+    judgment: LandscapeExpertJudgment, versions: Iterable[LandscapeOpportunityVersion],
+    idea_key: str | None,
+) -> LandscapeOpportunityVersion | None:
+    """Of the judged opportunity's ``versions``, the newest created at or before
+    ``submitted_at`` (ties to the higher version), when it holds exactly ``idea_key``; else
+    None (C6). Version times are the database's transaction time and ``submitted_at`` the
+    app's clock, so a version minted by an activation that overlapped the submission can
+    leave a judgment out: the safe direction (left out, never wrongly counted)."""
+    if judgment.submitted_at is None or idea_key is None:
         return None
-    return version
+    earlier = [v for v in versions if v.opportunity_id == judgment.opportunity_id
+               and v.created_at <= judgment.submitted_at]
+    if not earlier:
+        return None
+    version = max(earlier, key=lambda v: (v.created_at, v.version))
+    return version if version.member_idea_keys == [idea_key] else None
 
 
 async def s6_judgment_counts(
@@ -527,20 +547,43 @@ async def _expert_agreement_s6(db: AsyncSession) -> dict[str, dict]:
     record (design 2026-12-03 §6.2, C1): gates, scores and deal-breakers with rates, the
     recommendations counted per value for in-cut cards and probes (O2), and the gate or
     deal-breaker disagreements listed, per group (`_EXPERT_GROUPS`). A judgment whose card
-    changed before submission (C6) only adds to ``card_changed``."""
-    J, D = LandscapeExpertJudgment, LandscapeDeep
+    changed before submission (C6) only adds to ``card_changed``; a submitted judgment that
+    names no compared record any more (its S6 record, or its S9 assessment, was deleted, which
+    sets the reference NULL) adds to ``record_gone``. A fixed number of queries per call."""
+    J, D, V = LandscapeExpertJudgment, LandscapeDeep, LandscapeOpportunityVersion
     rows = (await db.execute(
         select(J, D, User.user_role).select_from(J)
         .join(D, D.id == J.landscape_deep_id)
         .outerjoin(User, User.id == J.expert_id)
         .where(J.submitted_at.is_not(None)).order_by(J.submitted_at)
     )).all()
+    gone = (await db.execute(
+        select(J, User.user_role).select_from(J).outerjoin(User, User.id == J.expert_id)
+        .where(J.submitted_at.is_not(None), J.landscape_deep_id.is_(None),
+               J.landscape_assessment_id.is_(None))
+    )).all()
+    opportunity_ids = {judgment.opportunity_id for judgment, _record, _role in rows}
+    versions: dict[uuid.UUID, list] = defaultdict(list)
+    if opportunity_ids:
+        for version in (await db.scalars(
+            select(V).where(V.opportunity_id.in_(opportunity_ids))
+        )).all():
+            versions[version.opportunity_id].append(version)
+    idea_ids = {record.idea_id for _judgment, record, _role in rows}
+    keys = dict((await db.execute(
+        select(LandscapeIdea.id, LandscapeIdea.idea_key).where(LandscapeIdea.id.in_(idea_ids))
+    )).all()) if idea_ids else {}
     groups = {g: {"items": 0, "gates": 0, "scores": 0, "deal_breakers": 0, "card_changed": 0,
+                  "record_gone": 0,
                   "recommendations": {"in_cut": {}, "probe": {}}, "disagreements": []}
               for g in _EXPERT_GROUPS}
+    for judgment, role in gone:
+        groups[_expert_group(judgment, role)]["record_gone"] += 1
     for judgment, record, role in rows:
         stats = groups[_expert_group(judgment, role)]
-        version = await _card_at_submission(db, judgment, record)
+        version = _unchanged_card(
+            judgment, versions.get(judgment.opportunity_id, []), keys.get(record.idea_id)
+        )
         if version is None:
             stats["card_changed"] += 1
             continue

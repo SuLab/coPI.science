@@ -698,6 +698,46 @@ async def test_s9_off_baseline_takes_s6_items_without_s9(db_factory, models, off
     assert models.calls == []
 
 
+async def test_s9_expert_items_skip_s6_based_judgments(db_factory, monkeypatch):
+    """The S9 ``expert`` kind takes only S9-based judgments: an S6-based one (drawn with S9
+    off, ``landscape_deep_id`` set) was never compared with S9, so even with an S9 message to
+    hand it is not an ``expert`` item (D99); only the S9-based judgment is."""
+    active_id = await _epoch(db_factory, status="active")
+    submitted = datetime(2026, 11, 10, tzinfo=UTC)
+    async with db_factory() as db:
+        idea = LandscapeIdea(epoch_id=active_id, idea_key="biology;INV9;inhibit;invented",
+                             idea_type="biology", version_hash="v1")
+        db.add(idea)
+        await db.flush()
+        record = LandscapeDeep(idea_id=idea.id, idea_version="v1", epoch_id=active_id,
+                               status="done")
+        s6_opp, s9_opp = LandscapeOpportunity(version_counter=1), LandscapeOpportunity(
+            version_counter=1)
+        db.add_all([record, s6_opp, s9_opp])
+        await db.flush()
+        db.add_all([
+            LandscapeExpertJudgment(
+                opportunity_id=opp.id, expert_name="Invented Expert", quarter="2026-Q4",
+                landscape_deep_id=deep_id, recommendation="advance", submitted_at=submitted,
+            )
+            for opp, deep_id in ((s6_opp, record.id), (s9_opp, None))
+        ])
+        await db.commit()
+    stand_in = SimpleNamespace(recommendation="pass")
+
+    async def compared(db, judgment, active):
+        return stand_in
+
+    async def message(db, assessment):
+        return "An invented S9 message."
+
+    monkeypatch.setattr(regression, "_compared_assessment", compared)
+    monkeypatch.setattr(regression.final, "_message_for", message)
+    async with db_factory() as db:
+        items = await regression._expert_items(db, active_id)
+    assert [item["item_ref"]["opportunity_id"] for item in items] == [str(s9_opp.id)]
+
+
 async def test_s9_off_freeze_takes_expert_deep_items(db_factory, models, offline, monkeypatch):
     """S9 off (design 2026-12-03 C3, C6): a submitted judgment compared with an S6 record of a
     retired epoch becomes one ``expert_deep`` item asking its idea's dossier in the active

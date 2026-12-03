@@ -30,8 +30,10 @@ K, or the epoch it was drawn in is retired. An issued probe is never redrawn or 
 user ids. With S9 on an expert is compared with S9: the pool is the assessed cards and issued
 probes, and each judgment stores its assessment (``landscape_assessment_id``). With S9 off an
 expert is compared with S6 (design 2026-12-03 O1, C2): the pool is the active epoch's
-single-idea cards and the issued probes whose idea has a passed S6 at its current version in
-the active epoch, and each judgment stores that S6 record (``landscape_deep_id``).
+single-idea cards and the probes whose blind batch a later batch has superseded, each only
+when its idea has a passed S6 at its current version in the active epoch; each judgment
+stores that S6 record (``landscape_deep_id``); and an item the expert was drawn before, any
+quarter, is not drawn for them again (``_engaged``).
 """
 from __future__ import annotations
 
@@ -570,14 +572,18 @@ async def _sample_pool(db: AsyncSession, epoch_id: uuid.UUID) -> dict[uuid.UUID,
     With S9 on: live opportunities with a ``done`` assessment of their latest version in the
     epoch; opportunity -> assessment id. With S9 off (D99, design 2026-12-03 O1, C5): live
     non-probe opportunities whose latest version is the epoch's and has exactly one idea, plus
-    issued probes, each only when its idea, resolved by key in the epoch (a probe's version
+    probes of superseded blind batches, each only when its idea, resolved by key in the epoch
+    (a probe's version
     may belong to a retired epoch), has a passed S6 at its current version there;
-    opportunity -> that S6 record's id."""
+    opportunity -> that S6 record's id. With S9 off a probe joins only once its blind batch
+    is superseded: the S6 report splits an expert's recommendation by in-cut against probe,
+    which must not tell anyone a card of an open blind batch is a probe (F2)."""
     issued = await _issued_ids(db)
     if not final_enabled():
+        revealed = await _revealed_probe_ids(db)
         candidates = [
             v for v in await _latest_versions(db, probe=False) if v.epoch_id == epoch_id
-        ] + [v for v in await _latest_versions(db, probe=True) if v.opportunity_id in issued]
+        ] + [v for v in await _latest_versions(db, probe=True) if v.opportunity_id in revealed]
         return await _current_s6(db, epoch_id, candidates)
     done = await _done_assessments(db, epoch_id)
     pool: dict[uuid.UUID, uuid.UUID] = {}
@@ -589,8 +595,32 @@ async def _sample_pool(db: AsyncSession, epoch_id: uuid.UUID) -> dict[uuid.UUID,
     return pool
 
 
+async def _revealed_probe_ids(db: AsyncSession) -> set[uuid.UUID]:
+    """Probes issued in a blind batch that a later batch has superseded, whose probe flags the
+    pages already show (F2, ``landscape_view._Issued.visible_probes``)."""
+    B, BI = LandscapeReviewBatch, LandscapeReviewBatchItem
+    latest = await db.scalar(select(func.max(B.issued_on)))
+    if latest is None:
+        return set()
+    return set((await db.scalars(
+        select(BI.opportunity_id).join(B, B.id == BI.batch_id)
+        .where(BI.is_probe.is_(True), B.issued_on < latest)
+    )).all())
+
+
 async def _engaged(db: AsyncSession, user_id: uuid.UUID) -> set[uuid.UUID]:
-    """Opportunities the user has a quick decision or a review on (D63)."""
+    """Opportunities the user has a quick decision or a review on (D63); with S9 off also
+    those they were drawn as an expert before, any quarter: once submitted, the pipeline's
+    calls on it are visible to them, so a later draw of the same card would be anchored and
+    count one expert's call on it twice."""
+    earlier: Sequence[uuid.UUID] = []
+    if not final_enabled():
+        earlier = (
+            await db.scalars(
+                select(LandscapeExpertJudgment.opportunity_id)
+                .where(LandscapeExpertJudgment.expert_id == user_id)
+            )
+        ).all()
     decided = (
         await db.scalars(
             select(LandscapeDecision.opportunity_id).where(LandscapeDecision.reviewer_id == user_id)
@@ -601,7 +631,7 @@ async def _engaged(db: AsyncSession, user_id: uuid.UUID) -> set[uuid.UUID]:
             select(LandscapeReview.opportunity_id).where(LandscapeReview.reviewer_id == user_id)
         )
     ).all()
-    return set(decided) | set(reviewed)
+    return set(decided) | set(reviewed) | set(earlier)
 
 
 async def expert_sample(db_factory, *, quarter: str) -> list[uuid.UUID]:

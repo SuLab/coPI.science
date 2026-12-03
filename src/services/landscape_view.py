@@ -76,7 +76,7 @@ from src.landscaping import reports, review_batches
 from src.landscaping.intake import _parse_controls
 from src.landscaping.review_batches import decision_changed, viewer_cards
 from src.landscaping.s9_switch import final_enabled
-from src.landscaping.stages.opportunities import _passed_deep
+from src.landscaping.stages.opportunities import _passed_deep, current_passed_deep
 from src.landscaping.stages.rerank import card_order
 from src.landscaping.structured_lines import structured_line
 from src.landscaping.worker import picks_applied
@@ -815,7 +815,8 @@ def _member_epoch(
     new epoch's. With S9 on the re-made assessment (``final._candidate_due``) carries that
     epoch. With S9 off (``s9_switch``) there is no assessment and the worker re-runs the probe
     idea's S6 in the new epoch (``worker._probe_ideas``), so a probe version's members resolve
-    in `active_id` when every member key is in `in_active` (``_active_idea_keys``), keeping a
+    in `active_id` when every member key is in `in_active` (``_active_idea_keys``: ideas with a
+    passed S6 at their current version there), keeping a
     blind batch's probe cards in the same epoch as its in-cut cards (design 2026-12-03 C5)."""
     if display is not None:
         return display.epoch_id
@@ -829,15 +830,26 @@ def _member_epoch(
 async def _active_idea_keys(
     db: AsyncSession, active_id: uuid.UUID | None, keys: Iterable[str]
 ) -> frozenset[str]:
-    """The subset of `keys` that name an idea of `active_id` (aliases not followed), in one
-    query; empty when `active_id` is None or `keys` is empty."""
+    """The subset of `keys` that name an idea of `active_id` (aliases not followed) with a
+    passed S6 at its current version there (``opportunities.current_passed_deep``, as the
+    expert pool and probe readiness require); empty when `active_id` is None or `keys` is
+    empty. An idea whose S6 in the active epoch is still pending, gated out or failed (an
+    activation does not wait for probes' S6, design C4) is left out, so its probe keeps its
+    version epoch's S6 rather than showing none beside in-cut cards that all have one."""
     keys = set(keys)
     if active_id is None or not keys:
         return frozenset()
     Idea = LandscapeIdea
-    return frozenset((await db.scalars(
-        select(Idea.idea_key).where(Idea.epoch_id == active_id, Idea.idea_key.in_(keys))
-    )).all())
+    rows = (await db.execute(
+        select(Idea.idea_key, Idea.id, Idea.version_hash)
+        .where(Idea.epoch_id == active_id, Idea.idea_key.in_(keys))
+    )).all()
+    if not rows:
+        return frozenset()
+    passed = await current_passed_deep(
+        db, active_id, {idea_id: version_hash or "" for _key, idea_id, version_hash in rows}
+    )
+    return frozenset(key for key, idea_id, _version in rows if idea_id in passed)
 
 
 @dataclass(frozen=True)

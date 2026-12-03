@@ -414,13 +414,16 @@ async def _compared_assessment(
 
 
 async def _expert_items(db: AsyncSession, active_id: uuid.UUID | None) -> list[dict]:
-    """One item per submitted expert judgment with a recommendation (§10.6): the S9 message of
-    the compared assessment, the expert's recommendation and the active epoch's."""
+    """One item per submitted S9-based expert judgment with a recommendation (§10.6): the S9
+    message of the compared assessment, the expert's recommendation and the active epoch's.
+    An S6-based judgment (``landscape_deep_id`` set, drawn with S9 off) is never one: it was
+    compared with S6, not S9, and is an ``expert_deep`` item instead (D99)."""
     J = LandscapeExpertJudgment
     judgments = (
         await db.scalars(
             select(J)
-            .where(J.submitted_at.is_not(None), J.recommendation.is_not(None))
+            .where(J.submitted_at.is_not(None), J.recommendation.is_not(None),
+                   J.landscape_deep_id.is_(None))
             .order_by(J.submitted_at, J.id)
         )
     ).all()
