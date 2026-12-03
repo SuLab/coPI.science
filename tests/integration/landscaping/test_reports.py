@@ -8,7 +8,7 @@ report must make no model call in a test.
 import contextlib
 import itertools
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -17,15 +17,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.landscaping import ledger, reports
 from src.models import AppSetting
 from src.models.landscape import (
+    LandscapeAssessment,
     LandscapeCut,
     LandscapeDecision,
+    LandscapeDeep,
     LandscapeDocument,
     LandscapeEpoch,
+    LandscapeExpertJudgment,
     LandscapeExtraction,
     LandscapeFetch,
     LandscapeIdea,
     LandscapeIdeaEvidence,
     LandscapeOpportunity,
+    LandscapeOpportunityVersion,
     LandscapeReport,
     LandscapeReviewBatch,
     LandscapeReviewBatchItem,
@@ -33,6 +37,8 @@ from src.models.landscape import (
     LandscapeScreen,
     LandscapeTriage,
 )
+from src.models.user import USER_ROLE_MANAGER, USER_ROLE_REVIEWER
+from tests import factories
 
 pytestmark = pytest.mark.integration
 
@@ -318,3 +324,203 @@ async def test_pilot_report_holds_every_section(db_factory, monkeypatch):
     assert deep_cost["projected_cost_usd"] == pytest.approx(
         deep_cost["cost_usd"] * payload["cost_throughput"]["backfill_factor"]
     )
+
+
+# --- expert agreement with S6 (design 2026-12-03 §6.2, C1, C6, O2) ---------------------------
+
+#: Every row in one test shares the outer transaction, so ``now()`` defaults would tie: card
+#: versions and submissions carry explicit times.
+_T0 = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
+_S6_GATES = {"invented_need": "met", "invented_novelty": "met", "invented_path": "unconfirmed"}
+_S6_SCORES = {"invented_dim_a": 3, "invented_dim_b": 4}
+_S6_FLAGS = {
+    "invented_flag_a": {"status": "cleared", "reason": "Invented reason."},
+    "invented_flag_b": {"status": "confirmed", "reason": "Invented reason."},
+}
+
+
+async def _s6_item(
+    db, *, gates=None, scores=None, deal_breakers=None, recommendation="advance",
+    is_probe=False, expert=None, issued_before_draw=False, submitted=True,
+) -> LandscapeExpertJudgment:
+    """A single-idea card (version 1 created at `_T0`), its idea's done S6 record, and an
+    expert judgment compared with that record, submitted a day later."""
+    epoch = await _epoch(db)
+    idea = LandscapeIdea(epoch_id=epoch.id, idea_type="biology", version_hash="v1",
+                         idea_key=f"invented-s6-idea-{uuid.uuid4().hex}")
+    db.add(idea)
+    await db.flush()
+    record = LandscapeDeep(idea_id=idea.id, idea_version="v1", epoch_id=epoch.id, status="done",
+                           gating=dict(_S6_GATES), provisional_scores=dict(_S6_SCORES),
+                           flags_reviewed={k: dict(v) for k, v in _S6_FLAGS.items()})
+    opp_id = await _opportunity(db)
+    db.add_all([record, LandscapeOpportunityVersion(
+        opportunity_id=opp_id, version=1, epoch_id=epoch.id, member_idea_keys=[idea.idea_key],
+        is_probe=is_probe, status="done", created_at=_T0,
+    )])
+    await db.flush()
+    judgment = LandscapeExpertJudgment(
+        opportunity_id=opp_id, expert_id=expert.id if expert else None,
+        expert_name=expert.name if expert else f"Invented Expert {next(_counter)}",
+        quarter="2026-Q4", landscape_deep_id=record.id, issued_before_draw=issued_before_draw,
+        gates=dict(_S6_GATES) if gates is None else gates,
+        scores=dict(_S6_SCORES) if scores is None else scores,
+        deal_breakers=({k: v["status"] for k, v in _S6_FLAGS.items()}
+                       if deal_breakers is None else deal_breakers),
+        recommendation=recommendation,
+        submitted_at=_T0 + timedelta(days=1) if submitted else None,
+    )
+    db.add(judgment)
+    await db.flush()
+    return judgment
+
+
+def test_s6_agreement_with_no_shared_key_does_not_agree():
+    record = LandscapeDeep(gating={"invented_need": "met"},
+                           provisional_scores={"invented_dim_a": 3},
+                           flags_reviewed={"invented_flag_a": {"status": "cleared"}})
+    judgment = LandscapeExpertJudgment(gates={"invented_other": "met"},
+                                       scores={"invented_dim_z": 3},
+                                       deal_breakers={"invented_flag_z": "cleared"})
+    result = reports.s6_agreement(judgment, record)
+    assert result == {"gates": False, "scores": False, "deal_breakers": False,
+                      "gate_diffs": {}, "deal_breaker_diffs": {}}
+    empty = reports.s6_agreement(LandscapeExpertJudgment(), record)
+    assert (empty["gates"], empty["scores"], empty["deal_breakers"]) == (False, False, False)
+
+
+async def test_expert_s6_agreement_counts_and_rates(db_factory):
+    async with db_factory() as db:
+        # Scores within ±1 still agree.
+        await _s6_item(db, scores={"invented_dim_a": 4, "invented_dim_b": 3})
+        differing = await _s6_item(
+            db,
+            gates={**_S6_GATES, "invented_novelty": "not_met"},
+            deal_breakers={"invented_flag_a": "confirmed", "invented_flag_b": "confirmed"},
+        )
+        # Open items are not compared.
+        await _s6_item(db, submitted=False)
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    stats = metrics["expert_agreement_s6"]["independent"]
+    assert stats["items"] == 2 and stats["card_changed"] == 0
+    assert (stats["gates"], stats["scores"], stats["deal_breakers"]) == (1, 2, 1)
+    assert stats["gates_rate"] == 0.5
+    assert stats["scores_rate"] == 1.0
+    assert stats["deal_breakers_rate"] == 0.5
+    assert stats["disagreements"] == [{
+        "opportunity_id": str(differing.opportunity_id), "quarter": "2026-Q4",
+        "expert": differing.expert_name,
+        "gates": {"invented_novelty": ["not_met", "met"]},
+        "deal_breakers": {"invented_flag_a": ["confirmed", "cleared"]},
+    }]
+
+
+async def test_expert_s6_recommendations_split_in_cut_and_probe(db_factory):
+    async with db_factory() as db:
+        await _s6_item(db, recommendation="advance")
+        await _s6_item(db, recommendation="advance")
+        await _s6_item(db, recommendation="pass")
+        await _s6_item(db, recommendation="conditional", is_probe=True)
+        await _s6_item(db, recommendation=None, is_probe=True)
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    stats = metrics["expert_agreement_s6"]["independent"]
+    assert stats["items"] == 5
+    assert stats["recommendations"] == {
+        "in_cut": {"advance": 2, "pass": 1},
+        "probe": {"conditional": 1},
+    }
+
+
+async def test_expert_s6_card_changed_is_left_out(db_factory):
+    async with db_factory() as db:
+        changed = await _s6_item(db)
+        record = await db.get(LandscapeDeep, changed.landscape_deep_id)
+        idea = await db.get(LandscapeIdea, record.idea_id)
+        # Activation gave the drawn card a second idea before the expert submitted.
+        db.add(LandscapeOpportunityVersion(
+            opportunity_id=changed.opportunity_id, version=2, epoch_id=record.epoch_id,
+            member_idea_keys=[idea.idea_key, "invented-other-idea"], status="done",
+            created_at=_T0 + timedelta(hours=12),
+        ))
+        kept = await _s6_item(db)
+        kept_record = await db.get(LandscapeDeep, kept.landscape_deep_id)
+        # A version made after submission does not change what the expert judged.
+        db.add(LandscapeOpportunityVersion(
+            opportunity_id=kept.opportunity_id, version=2, epoch_id=kept_record.epoch_id,
+            member_idea_keys=["invented-later-idea", "invented-other-idea"], status="done",
+            created_at=_T0 + timedelta(days=2),
+        ))
+        await db.commit()
+        assert not await reports.s6_judgment_counts(db, changed, record)
+        assert await reports.s6_judgment_counts(db, kept, kept_record)
+        metrics = await reports.pipeline_metrics(db)
+    stats = metrics["expert_agreement_s6"]["independent"]
+    assert stats["card_changed"] == 1
+    assert stats["items"] == 1
+    assert stats["recommendations"]["in_cut"] == {"advance": 1}
+
+
+async def test_expert_s6_partial_judgment(db_factory):
+    async with db_factory() as db:
+        # No gates and no recommendation; one dimension and one deal-breaker named.
+        await _s6_item(db, gates={}, scores={"invented_dim_b": 5},
+                       deal_breakers={"invented_flag_b": "confirmed"}, recommendation=None)
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    stats = metrics["expert_agreement_s6"]["independent"]
+    assert stats["items"] == 1
+    assert stats["gates"] == 0 and stats["gates_rate"] == 0.0
+    assert stats["scores"] == 1 and stats["deal_breakers"] == 1
+    assert stats["recommendations"] == {"in_cut": {}, "probe": {}}
+    assert stats["disagreements"] == []
+
+
+async def test_expert_s6_groups(db_factory):
+    async with db_factory() as db:
+        manager = await factories.make_user(db, user_role=USER_ROLE_MANAGER)
+        reviewer = await factories.make_user(db, user_role=USER_ROLE_REVIEWER)
+        await _s6_item(db, expert=manager)
+        # A manager-expert stays in its own group even for an item issued before the draw.
+        await _s6_item(db, expert=manager, issued_before_draw=True)
+        await _s6_item(db, expert=reviewer, issued_before_draw=True)
+        await _s6_item(db, expert=reviewer)
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    groups = metrics["expert_agreement_s6"]
+    assert set(groups) == set(reports._EXPERT_GROUPS)
+    assert groups["manager_experts"]["items"] == 2
+    assert groups["issued_before_draw"]["items"] == 1
+    assert groups["independent"]["items"] == 1
+    for stats in groups.values():
+        assert {"items", "gates", "scores", "deal_breakers", "gates_rate", "scores_rate",
+                "deal_breakers_rate", "card_changed", "recommendations",
+                "disagreements"} <= set(stats)
+
+
+async def test_s9_expert_agreement_unchanged_by_s6_rows(db_factory):
+    async with db_factory() as db:
+        epoch = await _epoch(db)
+        opp_id = await _opportunity(db)
+        assessment = LandscapeAssessment(
+            opportunity_id=opp_id, opportunity_version=1, epoch_id=epoch.id, status="done",
+            recommendation="advance", gating=dict(_S6_GATES), scores=dict(_S6_SCORES),
+        )
+        db.add(assessment)
+        await db.flush()
+        db.add(LandscapeExpertJudgment(
+            opportunity_id=opp_id, expert_name="Invented S9 Expert", quarter="2026-Q4",
+            landscape_assessment_id=assessment.id, issued_before_draw=False,
+            gates=dict(_S6_GATES), scores=dict(_S6_SCORES), recommendation="advance",
+            submitted_at=_T0,
+        ))
+        await _s6_item(db, recommendation="pass")
+        await db.commit()
+        metrics = await reports.pipeline_metrics(db)
+    s9 = metrics["expert_agreement"]
+    assert sum(stats["items"] for stats in s9.values()) == 1
+    assert s9["independent"]["items"] == 1
+    assert s9["independent"]["recommendation"] == 1
+    assert s9["independent"]["disagreements"] == []
+    assert sum(stats["items"] for stats in metrics["expert_agreement_s6"].values()) == 1

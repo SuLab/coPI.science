@@ -1,5 +1,5 @@
 """Pipeline metrics and reports (spec 2026-10-30 §5.1 "Drift", §10.2, §10.3, §10.6; L32,
-D63, D68).
+D63, D68; expert agreement with S6: design 2026-12-03 §6.2).
 
 Everything here reads the database; only `pilot_report` writes (one ``landscape_reports``
 row). The returned dicts hold only JSON values (ids and times as strings, money as floats),
@@ -79,7 +79,8 @@ _PASSED = frozenset({"done", "rescued"})
 _HOPKINS_NAME = re.compile(r"hopkins|kennedy[\s-]+krieger", re.IGNORECASE)
 _LINEAGE_ROOTS = frozenset({"I145311948", "I2799853436"})
 #: Expert-agreement groups (D63): items in a batch issued before the draw, and items judged by
-#: manager-experts, may have been judged with S9's calls seen, so they are kept apart.
+#: manager-experts, may have been judged with S9's (or, with S9 off, S6's) calls seen, so they
+#: are kept apart.
 _EXPERT_GROUPS = ("independent", "issued_before_draw", "manager_experts")
 
 
@@ -444,6 +445,125 @@ async def _expert_agreement(db: AsyncSession) -> dict[str, dict]:
     return groups
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _flag_statuses(flags: dict | None) -> dict:
+    """S6's ``flags_reviewed`` as {deal-breaker key: status}; malformed entries are left out."""
+    return {key: entry["status"] for key, entry in (flags or {}).items()
+            if isinstance(entry, dict) and "status" in entry}
+
+
+def _diffs(expert: dict, s6: dict) -> dict[str, list]:
+    return {key: [expert[key], s6[key]] for key in sorted(set(expert) & set(s6))
+            if expert[key] != s6[key]}
+
+
+def s6_agreement(judgment: LandscapeExpertJudgment, record: LandscapeDeep) -> dict:
+    """An S6-based expert judgment against its S6 record (design 2026-12-03 C1).
+
+    ``gates``: every gate both name has the same call; ``scores``: every dimension both name is
+    within ±1, a non-numeric score counting as disagreement; ``deal_breakers``: every key both
+    name has the same status (the expert's call against ``flags_reviewed[key]["status"]``). A
+    test with no shared key is False. ``gate_diffs`` and ``deal_breaker_diffs`` map each shared
+    key that differs to ``[expert call, S6 call]``."""
+    expert_gates, s6_gates = judgment.gates or {}, record.gating or {}
+    expert_scores, s6_scores = judgment.scores or {}, record.provisional_scores or {}
+    expert_flags, s6_flags = judgment.deal_breakers or {}, _flag_statuses(record.flags_reviewed)
+    shared_scores = set(expert_scores) & set(s6_scores)
+    shared_flags = set(expert_flags) & set(s6_flags)
+    gate_diffs = _diffs(expert_gates, s6_gates)
+    flag_diffs = _diffs(expert_flags, s6_flags)
+    return {
+        "gates": _gates_agree(expert_gates, s6_gates),
+        "scores": bool(shared_scores) and all(
+            _is_number(expert_scores[k]) and _is_number(s6_scores[k])
+            and abs(expert_scores[k] - s6_scores[k]) <= 1
+            for k in shared_scores
+        ),
+        "deal_breakers": bool(shared_flags) and not flag_diffs,
+        "gate_diffs": gate_diffs,
+        "deal_breaker_diffs": flag_diffs,
+    }
+
+
+async def _card_at_submission(
+    db: AsyncSession, judgment: LandscapeExpertJudgment, record: LandscapeDeep
+) -> LandscapeOpportunityVersion | None:
+    """The judged opportunity's version current at submission (the newest created at or
+    before ``submitted_at``) when it holds exactly the compared record's idea, else None
+    (design 2026-12-03 C6)."""
+    if judgment.submitted_at is None:
+        return None
+    V = LandscapeOpportunityVersion
+    version = await db.scalar(
+        select(V).where(V.opportunity_id == judgment.opportunity_id,
+                        V.created_at <= judgment.submitted_at)
+        .order_by(V.created_at.desc(), V.version.desc()).limit(1)
+    )
+    if version is None:
+        return None
+    idea_key = await db.scalar(
+        select(LandscapeIdea.idea_key).where(LandscapeIdea.id == record.idea_id)
+    )
+    if idea_key is None or version.member_idea_keys != [idea_key]:
+        return None
+    return version
+
+
+async def s6_judgment_counts(
+    db: AsyncSession, judgment: LandscapeExpertJudgment, record: LandscapeDeep
+) -> bool:
+    """Whether an S6-based judgment counts: the opportunity version current at submission
+    (the newest created at or before ``submitted_at``) has exactly one idea, the compared
+    record's (design 2026-12-03 C6). False with no such version, no idea or no
+    ``submitted_at``."""
+    return await _card_at_submission(db, judgment, record) is not None
+
+
+async def _expert_agreement_s6(db: AsyncSession) -> dict[str, dict]:
+    """Submitted S6-based expert judgments (``landscape_deep_id`` set) compared with their S6
+    record (design 2026-12-03 §6.2, C1): gates, scores and deal-breakers with rates, the
+    recommendations counted per value for in-cut cards and probes (O2), and the gate or
+    deal-breaker disagreements listed, per group (`_EXPERT_GROUPS`). A judgment whose card
+    changed before submission (C6) only adds to ``card_changed``."""
+    J, D = LandscapeExpertJudgment, LandscapeDeep
+    rows = (await db.execute(
+        select(J, D, User.user_role).select_from(J)
+        .join(D, D.id == J.landscape_deep_id)
+        .outerjoin(User, User.id == J.expert_id)
+        .where(J.submitted_at.is_not(None)).order_by(J.submitted_at)
+    )).all()
+    groups = {g: {"items": 0, "gates": 0, "scores": 0, "deal_breakers": 0, "card_changed": 0,
+                  "recommendations": {"in_cut": {}, "probe": {}}, "disagreements": []}
+              for g in _EXPERT_GROUPS}
+    for judgment, record, role in rows:
+        stats = groups[_expert_group(judgment, role)]
+        version = await _card_at_submission(db, judgment, record)
+        if version is None:
+            stats["card_changed"] += 1
+            continue
+        stats["items"] += 1
+        agreement = s6_agreement(judgment, record)
+        for key in ("gates", "scores", "deal_breakers"):
+            stats[key] += agreement[key]
+        if judgment.recommendation is not None:
+            place = stats["recommendations"]["probe" if version.is_probe else "in_cut"]
+            place[judgment.recommendation] = place.get(judgment.recommendation, 0) + 1
+        if agreement["gate_diffs"] or agreement["deal_breaker_diffs"]:
+            stats["disagreements"].append({
+                "opportunity_id": str(judgment.opportunity_id), "quarter": judgment.quarter,
+                "expert": judgment.expert_name, "gates": agreement["gate_diffs"],
+                "deal_breakers": agreement["deal_breaker_diffs"],
+            })
+    for stats in groups.values():
+        n = stats["items"]
+        for key in ("gates", "scores", "deal_breakers"):
+            stats[f"{key}_rate"] = _rate(stats[key], n)
+    return groups
+
+
 # --- public: metrics, drift, positive controls -----------------------------------------------
 
 
@@ -455,8 +575,9 @@ async def pipeline_metrics(db: AsyncSession) -> dict:
     ``refusals`` (``by_stage`` from the ledger, ``by_field`` for S2/S3), ``spend_by_day``
     {day: {stage: usd}}, ``cost_per_useful_opportunity`` (L32), ``completeness``,
     ``quote_verification``, ``normalization``, ``reject_audit``, ``regression_runs``,
-    ``blind_results`` (superseded blind batches only), ``expert_agreement``,
-    ``lab_name_collisions`` and ``latest_cut`` (N, K, tie-class size; None before a cut)."""
+    ``blind_results`` (superseded blind batches only), ``expert_agreement`` (against S9),
+    ``expert_agreement_s6`` (against S6, design 2026-12-03 §6.2), ``lab_name_collisions`` and
+    ``latest_cut`` (N, K, tie-class size; None before a cut)."""
     epoch = await _report_epoch(db)
     epoch_id = epoch.id if epoch is not None else None
     return {
@@ -479,6 +600,7 @@ async def pipeline_metrics(db: AsyncSession) -> dict:
         "regression_runs": await _regression_runs(db),
         "blind_results": await _blind_results(db),
         "expert_agreement": await _expert_agreement(db),
+        "expert_agreement_s6": await _expert_agreement_s6(db),
         "lab_name_collisions": await _collisions(db),
         "latest_cut": await _latest_cut(db, epoch_id),
     }
