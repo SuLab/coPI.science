@@ -16,7 +16,7 @@ What follows --target and what does not:
     or the comparison FAILs; a snapshot ``target`` other than --target only WARNs.
   * The pinned table/column/index/constraint expectations (EXPECTED_TABLES,
     EXPECTED_COLUMNS, EXPECTED_INDEXES, EXPECTED_CONSTRAINTS) describe the 0019-0023
-    chain and the 0056, 0062, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0075, 0076, 0077 and 0078 objects only (VERIFIED_REVISIONS), whatever the target.
+    chain and the 0056, 0062, 0065, 0068, 0069, 0070, 0071, 0072, 0073, 0075, 0076, 0077, 0078 and 0079 objects only (VERIFIED_REVISIONS), whatever the target.
 
 Exit codes (contract):
 
@@ -812,6 +812,8 @@ EXPECTED_COLUMNS: tuple[tuple[str, str, str, bool, str | None], ...] = (
     ("assessment_chat_turns", "landscape_opportunity_id", "uuid", True, ""),
     ("assessment_chat_usage", "landscape_opportunity_id", "uuid", True, ""),
     ("assessment_chat_opens", "landscape_opportunity_id", "uuid", True, ""),
+    # 0079 — the S6 record an S9-off expert judgment is compared with.
+    ("landscape_expert_judgments", "landscape_deep_id", "uuid", True, ""),
 )
 
 EXPECTED_TABLES = (
@@ -866,12 +868,12 @@ EXPECTED_TABLES = (
 
 #: Revisions this script's EXPECTED_TABLES/EXPECTED_COLUMNS/EXPECTED_INDEXES below
 #: actually verify. Pinned: 0019-0023, 0056, 0062, 0065, 0068, 0069, 0070, 0071, 0072, 0073,
-#: 0075, 0076, 0077 and 0078. Not pinned (documented omission): the 0024-0055, 0057-0061, 0063-0064
+#: 0075, 0076, 0077, 0078 and 0079. Not pinned (documented omission): the 0024-0055, 0057-0061, 0063-0064
 #: and 0066-0067 objects (0074 creates none), which preflight's PLANNED_OBJECTS collision check and
 #: tests/integration/test_model_migration_parity.py cover. Bump this tuple (and add the
 #: corresponding EXPECTED_* entries) to extend the pins. The row-count and enum checks
 #: do not read it: they are scoped by revision span instead.
-VERIFIED_REVISIONS: tuple[str, ...] = ("0019", "0020", "0021", "0022", "0023", "0056", "0062", "0065", "0068", "0069", "0070", "0071", "0072", "0073", "0075", "0076", "0077", "0078")
+VERIFIED_REVISIONS: tuple[str, ...] = ("0019", "0020", "0021", "0022", "0023", "0056", "0062", "0065", "0068", "0069", "0070", "0071", "0072", "0073", "0075", "0076", "0077", "0078", "0079")
 
 #: index name -> the exact pg_indexes.indexdef tail, so a same-named index on the WRONG
 #: columns (or a partial index that lost its predicate) fails too.
@@ -1070,6 +1072,8 @@ EXPECTED_INDEXES: dict[str, str] = {
     "ix_assessment_chat_turns_landscape_conversation": (
         "USING btree (landscape_opportunity_id, user_id, context_tier, created_at)"
     ),
+    # 0079.
+    "ix_landscape_expert_judgments_landscape_deep_id": "USING btree (landscape_deep_id)",
 }
 
 #: constraint name -> (table, pg_get_constraintdef)
@@ -1570,6 +1574,11 @@ EXPECTED_CONSTRAINTS: dict[str, tuple[str, str]] = {
         "assessment_chat_opens",
         "FOREIGN KEY (landscape_opportunity_id) REFERENCES landscape_opportunities(id)"
         " ON DELETE SET NULL",
+    ),
+    # 0079: the named foreign key.
+    "fk_landscape_expert_judgments_landscape_deep_id": (
+        "landscape_expert_judgments",
+        "FOREIGN KEY (landscape_deep_id) REFERENCES landscape_deep(id) ON DELETE SET NULL",
     ),
 }
 

@@ -279,9 +279,9 @@ def test_supported_start_revisions_are_exactly_the_documented_set():
         "0039", "0040", "0041", "0042", "0043", "0044", "0045", "0046", "0047", "0048",
         "0049", "0050", "0051", "0052", "0053", "0054", "0055", "0056", "0057", "0058",
         "0059", "0060", "0061", "0062", "0063", "0064", "0065", "0066", "0067", "0068",
-        "0069", "0070", "0071", "0072", "0073", "0074", "0075", "0076", "0077",
+        "0069", "0070", "0071", "0072", "0073", "0074", "0075", "0076", "0077", "0078",
     )
-    assert pf.DEFAULT_TARGET == "0078"
+    assert pf.DEFAULT_TARGET == "0079"
 
 
 def test_every_post_branch_revision_is_a_supported_start():
@@ -2250,3 +2250,29 @@ def test_postflight_pins_the_0077_objects():
     assert {t for t, _c in pinned} == {
         o.name for o in pf.planned_objects_between("0076", "0077") if o.kind == "table"}
     assert not any(c == "simulation_run_id" for _t, c in pinned)
+
+
+def test_0079_adds_one_column_and_sizes_expert_judgments():
+    """0079 adds landscape_deep_id with its named FK and index, and creates no table."""
+    planned = pf.planned_objects_between("0078", "0079")
+    assert {(o.kind, o.name, o.table) for o in planned} == {
+        ("column", "landscape_deep_id", "landscape_expert_judgments"),
+        ("constraint", "fk_landscape_expert_judgments_landscape_deep_id",
+         "landscape_expert_judgments"),
+        ("index", "ix_landscape_expert_judgments_landscape_deep_id",
+         "landscape_expert_judgments"),
+    }
+    assert len(planned) == 3
+    assert pf.tables_sized_between("0078", "0079") == ["landscape_expert_judgments"]
+    assert pf.tables_created_between("0078", "0079") == frozenset()
+
+
+def test_postflight_pins_the_0079_objects():
+    assert "0079" in po.VERIFIED_REVISIONS
+    assert ("landscape_expert_judgments", "landscape_deep_id", "uuid", True, "") in (
+        po.EXPECTED_COLUMNS)
+    assert po.EXPECTED_INDEXES["ix_landscape_expert_judgments_landscape_deep_id"] == (
+        "USING btree (landscape_deep_id)")
+    assert po.EXPECTED_CONSTRAINTS["fk_landscape_expert_judgments_landscape_deep_id"] == (
+        "landscape_expert_judgments",
+        "FOREIGN KEY (landscape_deep_id) REFERENCES landscape_deep(id) ON DELETE SET NULL")

@@ -1544,6 +1544,7 @@ class LandscapeExpertJudgment(Base):
         ),
         Index("ix_landscape_expert_judgments_expert_id", "expert_id"),
         Index("ix_landscape_expert_judgments_landscape_assessment_id", "landscape_assessment_id"),
+        Index("ix_landscape_expert_judgments_landscape_deep_id", "landscape_deep_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -1561,6 +1562,16 @@ class LandscapeExpertJudgment(Base):
     landscape_assessment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("landscape_assessments.id", ondelete="SET NULL"), nullable=True
+    )
+    #: The S6 record an S9-off judgment is compared with, fixed at the draw (migration 0079;
+    #: design 2026-12-03 C2). NULL for S9-based judgments, which use ``landscape_assessment_id``.
+    landscape_deep_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "landscape_deep.id", ondelete="SET NULL",
+            name="fk_landscape_expert_judgments_landscape_deep_id",
+        ),
+        nullable=True,
     )
     #: The item was in a batch issued before the draw, so S9's calls may have been seen.
     issued_before_draw: Mapped[bool | None] = mapped_column(Boolean, nullable=True)

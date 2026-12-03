@@ -109,7 +109,8 @@ async def test_container_is_migrated(engine):
         # 0076 assessment_chat_* project_id and subject (project chat)
         # 0077 the 42 landscape_* tables (landscaping pipeline)
         # 0078 assessment_chat_* landscape_opportunity_id (landscaping chat)
-        assert v == "0078"
+        # 0079 landscape_expert_judgments.landscape_deep_id (expert sample with S9 off, D99)
+        assert v == "0079"
 
 
 async def test_writes_are_rolled_back_part1(db_session):

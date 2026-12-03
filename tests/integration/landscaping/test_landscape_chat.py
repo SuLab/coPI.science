@@ -625,7 +625,8 @@ async def test_migration_0078_round_trip(db_session):
 
 
 def test_postflight_expects_0078_objects():
-    assert pf.DEFAULT_TARGET == "0078"
+    # 0078 is on the path to the default target (0079 since D99 followed it).
+    assert pf.REVISION_ORDER.index("0078") < pf.REVISION_ORDER.index(pf.DEFAULT_TARGET)
     assert "0078" in po.VERIFIED_REVISIONS
     planned = pf.planned_objects_between("0077", "0078")
     assert {(o.kind, o.table, o.name) for o in planned} == {
