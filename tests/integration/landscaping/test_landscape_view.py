@@ -828,6 +828,37 @@ async def test_expert_disagreements_withheld_on_viewers_open_item(db_session):
     assert await disagreements() == [str(card.opp.id)] * 2
 
 
+async def test_expert_s6_disagreements_withheld_on_viewers_open_item(db_session, monkeypatch):
+    """S9 off: another expert's submitted S6-based disagreement carries S6's calls, so a staff
+    expert with an open item on that opportunity does not see it until they submit (D63)."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    epoch = await _epoch(db_session)
+    card = await _card(db_session, epoch, status=None)
+    deep = await _deep_row(db_session, card)
+    other = await make_user(db_session, user_role=USER_ROLE_REVIEWER)
+    db_session.add(LandscapeExpertJudgment(
+        opportunity_id=card.opp.id, expert_id=other.id, expert_name=other.name,
+        quarter=_quarter(), landscape_deep_id=deep.id, gates={"novelty": "not_met"},
+        submitted_at=datetime.now(UTC),
+    ))
+    expert = await make_user(db_session, user_role=USER_ROLE_MANAGER)
+    judgment = await _judgment(db_session, expert, card)
+    judgment.landscape_deep_id = deep.id
+    await db_session.flush()
+
+    async def disagreements() -> list[str]:
+        pipeline = await view.pipeline_view(db_session, expert)
+        return [d["opportunity_id"]
+                for group in pipeline["metrics"]["expert_agreement_s6"].values()
+                for d in group["disagreements"]]
+
+    assert await disagreements() == []
+    judgment.gates = {"novelty": "not_met"}
+    judgment.submitted_at = datetime.now(UTC)
+    await db_session.flush()
+    assert await disagreements() == [str(card.opp.id)] * 2
+
+
 # --- the expert hiding's span and fields -------------------------------------------------------
 
 
@@ -936,6 +967,92 @@ async def test_probe_members_resolve_in_shown_assessments_epoch(db_session):
     assert detail["assessment"]["rank"] == 3
     (shown,) = (await view.batch_view(db_session, manager))["earlier_batches"][0]["cards"]
     assert shown["rank"] == 3
+
+
+async def _retired_probe(db, *, in_active: bool) -> tuple[_Card, dict]:
+    """A probe whose version belongs to a retired epoch (``RETIRED-S6-SUMMARY``), its idea
+    re-made in the active epoch with a done S6 (``ACTIVE-S6-SUMMARY``) when `in_active`, in an
+    issued blind batch beside one in-cut card of the active epoch. Returns the probe and its
+    ideas by epoch id."""
+    retired = await _epoch(db, "retired")
+    active = await _epoch(db)
+    key = f"biology;invented-lv-probe-{next(_counter)}"
+    ideas = {}
+    for epoch, summary in ((retired, "RETIRED-S6-SUMMARY"), (active, "ACTIVE-S6-SUMMARY")):
+        if epoch is active and not in_active:
+            continue
+        idea = LandscapeIdea(
+            id=uuid.uuid4(), epoch_id=epoch.id, idea_key=key, idea_type="biology",
+            direction="inhibit", targets=[{"hgnc_id": "HGNC:90006", "symbol": "INVLP"}],
+            disease={"mondo_id": "MONDO:9999994", "label": "invented hepatitis"},
+            version_hash="v1",
+        )
+        db.add(idea)
+        await db.flush()
+        db.add(LandscapeDeep(
+            idea_id=idea.id, idea_version="v1", epoch_id=epoch.id, status="done",
+            summary=summary,
+        ))
+        ideas[epoch.id] = idea
+    opp = LandscapeOpportunity(id=uuid.uuid4(), version_counter=1)
+    db.add(opp)
+    await db.flush()
+    db.add(LandscapeOpportunityVersion(
+        opportunity_id=opp.id, version=1, epoch_id=retired.id, member_idea_keys=[key],
+        label="Invented probe", status="done", is_probe=True,
+    ))
+    await db.flush()
+    probe = _Card(opp, ideas[retired.id], None)
+    in_cut = await _card(db, active, rank=1, status=None)
+    await _batch(db, WEEK_1, [in_cut, probe], blind=True, probes=(probe,))
+    return probe, ideas
+
+
+async def _probe_summaries(db, user, probe: _Card) -> tuple[str, str]:
+    """The probe card's member-brief S6 summary in this week's batch and its detail page's."""
+    (card,) = [c for c in await _this_week(db, user) if c["opportunity_id"] == str(probe.opp.id)]
+    (brief,) = card["member_briefs"]
+    detail = await view.detail_view(db, user, probe.opp.id)
+    (member,) = detail["members"]
+    return brief["summary"], member["deep"]["summary"]
+
+
+async def test_s9_off_probe_members_resolve_in_active_epoch(db_session, monkeypatch):
+    """S9 off: a probe is not re-made at activation while the worker re-runs its idea's S6 in
+    the new epoch, so its card and detail page show the active epoch's S6, like the in-cut
+    cards of its blind batch (design 2026-12-03 C5)."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    probe, _ = await _retired_probe(db_session, in_active=True)
+    manager = await make_user(db_session, user_role=USER_ROLE_MANAGER)
+
+    assert await _probe_summaries(db_session, manager, probe) == (
+        "ACTIVE-S6-SUMMARY", "ACTIVE-S6-SUMMARY",
+    )
+
+
+async def test_s9_off_probe_members_fall_back_to_version_epoch(db_session, monkeypatch):
+    """S9 off: a probe whose idea the active epoch does not hold reads its version's epoch."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    probe, _ = await _retired_probe(db_session, in_active=False)
+    manager = await make_user(db_session, user_role=USER_ROLE_MANAGER)
+
+    assert await _probe_summaries(db_session, manager, probe) == (
+        "RETIRED-S6-SUMMARY", "RETIRED-S6-SUMMARY",
+    )
+
+
+async def test_s9_on_probe_member_epoch_unchanged(db_session):
+    """S9 on: with no assessment shown, a probe's members still resolve in its version's
+    epoch even when the active epoch holds its idea."""
+    probe, ideas = await _retired_probe(db_session, in_active=True)
+    manager = await make_user(db_session, user_role=USER_ROLE_MANAGER)
+
+    detail = await view.detail_view(db_session, manager, probe.opp.id)
+    (member,) = detail["members"]
+    assert member["idea_id"] == str(probe.idea.id)
+    assert member["deep"]["summary"] == "RETIRED-S6-SUMMARY"
+    assert "ACTIVE-S6-SUMMARY" not in repr(detail)
+    assert len(ideas) == 2
 
 
 async def test_member_shows_passed_s6_record(db_session):

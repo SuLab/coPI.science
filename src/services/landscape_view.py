@@ -11,7 +11,9 @@ review routes and the chat record apply the same ones (``hiding_for``, ``hide_as
 - **Expert sample** (D63): on an opportunity whose newest expert-sample judgment by the viewer
   is unsubmitted, whatever its quarter, S9's and S6's calls are hidden (gates, scores,
   provisional scores, deal-breaker confirmations, panel opinions, rationales, band,
-  recommendation, and every display derived from them). Both hidings apply until both lift.
+  recommendation, and every display derived from them), and so are the pipeline page's
+  expert-agreement disagreements on it (``_visible_metrics``). Both hidings apply until both
+  lift.
 
 **Which assessment** (spec §7.10, §13.2, X1). The assessment *shown* for an opportunity is its
 newest ``done`` S9 row in the active epoch (highest opportunity version, then newest), never a
@@ -25,7 +27,9 @@ page has no assessment and says nothing about one missing. A card is its S8 labe
 (``_shown_rank``: the best member's S7 position) and ``member_briefs``, each member's structured
 line, S6 summary and sources; the detail page carries the same ``rank`` and its member sections.
 The lists sort in card order only, and **All assessed** lists every opportunity of an active or
-retired epoch.
+retired epoch. A probe's members resolve in the active epoch when it holds every member idea,
+else in the probe version's epoch (``_member_epoch``), so a blind batch's probe cards show the
+same epoch's S6 as its in-cut cards.
 
 **Independent votes** (L40, L50, L51, D60). ``visible_votes`` decides what anyone sees of other
 people's decisions, reviews and status events; tabs and counts are the viewer's own.
@@ -802,13 +806,38 @@ async def member_deep(db: AsyncSession, idea: LandscapeIdea) -> LandscapeDeep | 
 
 
 def _member_epoch(
-    version: LandscapeOpportunityVersion, display: LandscapeAssessment | None
+    version: LandscapeOpportunityVersion, display: LandscapeAssessment | None, *,
+    active_id: uuid.UUID | None = None, in_active: frozenset[str] = frozenset(),
 ) -> uuid.UUID:
-    """The epoch a card's member keys resolve in: the displayed assessment's. A probe is not
-    re-minted at activation, so its version can belong to a retired epoch while the new epoch
-    re-assessed it (``final._candidate_due``); its members, S6 records, labs and rank are
-    then the new epoch's."""
-    return display.epoch_id if display is not None else version.epoch_id
+    """The epoch a card's member keys resolve in: the displayed assessment's, else the
+    version's. A probe is not re-minted at activation, so its version can belong to a retired
+    epoch while the new epoch re-ran it; its members, S6 records, labs and rank are then the
+    new epoch's. With S9 on the re-made assessment (``final._candidate_due``) carries that
+    epoch. With S9 off (``s9_switch``) there is no assessment and the worker re-runs the probe
+    idea's S6 in the new epoch (``worker._probe_ideas``), so a probe version's members resolve
+    in `active_id` when every member key is in `in_active` (``_active_idea_keys``), keeping a
+    blind batch's probe cards in the same epoch as its in-cut cards (design 2026-12-03 C5)."""
+    if display is not None:
+        return display.epoch_id
+    keys = version.member_idea_keys or []
+    if (version.is_probe and active_id is not None and not final_enabled() and keys
+            and all(k in in_active for k in keys)):
+        return active_id
+    return version.epoch_id
+
+
+async def _active_idea_keys(
+    db: AsyncSession, active_id: uuid.UUID | None, keys: Iterable[str]
+) -> frozenset[str]:
+    """The subset of `keys` that name an idea of `active_id` (aliases not followed), in one
+    query; empty when `active_id` is None or `keys` is empty."""
+    keys = set(keys)
+    if active_id is None or not keys:
+        return frozenset()
+    Idea = LandscapeIdea
+    return frozenset((await db.scalars(
+        select(Idea.idea_key).where(Idea.epoch_id == active_id, Idea.idea_key.in_(keys))
+    )).all())
 
 
 @dataclass(frozen=True)
@@ -1108,7 +1137,14 @@ async def _load_cards(
     }
     chosen = {o: _card_version(opp, versions.get(o, {}), picks[o].display)
               for o, opp in opps.items()}
-    epoch_of = {o: _member_epoch(v, picks[o].display) for o, v in chosen.items() if v}
+    in_active = await _active_idea_keys(
+        db, ep.active_id,
+        {k for v in chosen.values() if v and v.is_probe for k in v.member_idea_keys or []},
+    ) if not final_enabled() else frozenset()
+    epoch_of = {
+        o: _member_epoch(v, picks[o].display, active_id=ep.active_id, in_active=in_active)
+        for o, v in chosen.items() if v
+    }
     wanted = {(epoch_of[o], key) for o, v in chosen.items() if v
               for key in v.member_idea_keys or []}
     idea_ids = await _idea_ids(db, wanted)
@@ -1265,21 +1301,22 @@ def _withheld_blind(issued: _Issued, viewer: _Viewer) -> set[uuid.UUID]:
 def _visible_metrics(metrics: dict, issued: _Issued, viewer: _Viewer) -> dict:
     """`metrics` without the ``blind_results`` of a blind batch in which the viewer has an
     undecided card: its counts are other reviewers' votes on that card (L40, L50, D60). Each
-    ``expert_agreement`` group also loses its ``disagreements`` on the viewer's open expert
-    items: they carry S9's recommendation and another expert's vote (D63)."""
+    ``expert_agreement`` and ``expert_agreement_s6`` group also loses its ``disagreements`` on
+    the viewer's open expert items: they carry S9's or S6's calls and another expert's (D63)."""
     withheld = {str(b) for b in _withheld_batches(issued, viewer)}
     open_items = {str(o) for o in viewer.expert}
     visible = {**metrics, "blind_results": [
         r for r in metrics.get("blind_results") or [] if r.get("batch_id") not in withheld
     ]}
-    if "expert_agreement" in metrics:
-        visible["expert_agreement"] = {
-            group: {**stats, "disagreements": [
-                d for d in stats.get("disagreements") or []
-                if d.get("opportunity_id") not in open_items
-            ]}
-            for group, stats in metrics["expert_agreement"].items()
-        }
+    for key in ("expert_agreement", "expert_agreement_s6"):
+        if key in metrics:
+            visible[key] = {
+                group: {**stats, "disagreements": [
+                    d for d in stats.get("disagreements") or []
+                    if d.get("opportunity_id") not in open_items
+                ]}
+                for group, stats in metrics[key].items()
+            }
     return visible
 
 
@@ -1933,7 +1970,7 @@ async def detail_view(
     references in its prose are rewritten (C4). It keeps ``recommendation`` on an undecided
     blind card: the blind card's chip hiding is the card's only (OD1). ``verdict_signals`` is
     None under the expert hiding; its consult items carry ``idea_n``. Members are resolved in
-    the shown assessment's epoch (``_member_epoch``). A member is the idea's facets
+    the shown assessment's epoch, else as ``_member_epoch`` says. A member is the idea's facets
     (``idea_id``, ``idea_key``, ``idea_type``, ``n``, ``structured_line``, ``direction``,
     ``targets``, ``agent``, ``disease``, ``modality_variants``, ``stage``, ``stage_label``,
     ``evidence_grade``, ``evidence_grade_label``, ``jhu_group_count``,
@@ -1973,7 +2010,13 @@ async def detail_view(
     )
     version = _card_version(opp, (await _versions(db, [opportunity_id])).get(opportunity_id, {}),
                             shown_row)
-    epoch_id = _member_epoch(version, shown_row) if version is not None else None
+    epoch_id = None
+    if version is not None:
+        in_active = await _active_idea_keys(
+            db, ep.active_id, version.member_idea_keys or [],
+        ) if version.is_probe and not final_enabled() else frozenset()
+        epoch_id = _member_epoch(version, shown_row, active_id=ep.active_id,
+                                 in_active=in_active)
     loaded = await _members(db, version, epoch_id, hiding, admin=viewer.admin)
     values = None
     if shown_row is not None:
