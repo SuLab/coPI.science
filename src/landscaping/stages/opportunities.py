@@ -567,6 +567,18 @@ async def _passed_deep(
     return best
 
 
+async def current_passed_deep(
+    db: AsyncSession, epoch_id: uuid.UUID, versions: dict[uuid.UUID, str]
+) -> dict[uuid.UUID, LandscapeDeep]:
+    """Per idea (id -> its current ``version_hash``), the ``_passed_deep`` record only when it
+    is at that current version (the record the page shows); ideas without one are absent."""
+    return {
+        idea_id: record
+        for idea_id, record in (await _passed_deep(db, epoch_id, versions)).items()
+        if record.idea_version == versions[idea_id]
+    }
+
+
 async def _members(db: AsyncSession, cut: LandscapeCut) -> list[_Member]:
     """The S6-passed ideas of the cut's top K."""
     top = [uuid.UUID(str(i)) for i in (cut.ordered_idea_ids or [])[: cut.k]]

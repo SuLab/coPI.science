@@ -1,19 +1,22 @@
 """Weekly review batches, blind-batch probes and the quarterly expert sample (spec §13.1,
-§10.6, §7.9; L45-L47, L52-L55, D30, D48, D50, D62, D63).
+§10.6, §7.9; L45-L47, L52-L55, D30, D48, D50, D62, D63, D98, D99).
 
 **Weekly batch** (D48). One batch a week, the same for everyone: up to ``BATCH_SIZE``
 opportunities never issued before, in card order (D30, ``rerank.card_order``). An opportunity
 is available once it has a ``done`` S9 assessment of its latest version in the active epoch,
 so every issued card has something to show; with S9 off (``s9_switch``) once its latest
-version is the active epoch's, and no batch is blind. A normal batch leaves ``position`` NULL, so its
-cards follow the live card order; a blind batch stores its shuffled order in ``position``.
+version is the active epoch's. A normal batch leaves ``position`` NULL, so its cards follow
+the live card order; a blind batch stores its shuffled order in ``position``.
 
 **Blind cadence** (L54, D62). Every fourth batch is blind: a batch is due blind once three
 batches have been issued since the last blind one (or since the first). A blind batch holds
 ``BATCH_SIZE - PROBES_PER_BLIND`` of the normal selection plus the two probes ``draw_probes``
-made a cycle earlier. When either probe is not ready at issue (no ``done`` S9 in the active
-epoch), the batch is issued as a normal one; the cadence count then still says "due", so the
-next batch is blind instead.
+made a cycle earlier. The cadence is the same with S9 on or off (D98, design 2026-12-03).
+A probe is ready at issue, with S9 on, once it has a ``done`` S9 of its version in the active
+epoch; with S9 off, once it was drawn in the active epoch and its idea has a passed S6
+(``done`` or ``rescued``) at its current version there (``opportunities.current_passed_deep``).
+When either probe is not ready, the batch is issued as a normal one; the cadence count then
+still says "due", so the next batch is blind instead.
 
 **Probes** (spec §7.9, D62). A drawn probe is a single-idea probe opportunity
 (``opportunities.make_probe``) that is in no review batch yet. Until issue it is replaced by a
@@ -23,7 +26,12 @@ K, or the epoch it was drawn in is retired. An issued probe is never redrawn or 
 
 **Carry-overs** (L47, D62) are per viewer and computed by the pure ``viewer_cards``.
 
-**Expert sample** (L55, D63). ``app_settings.landscape_experts`` holds a JSON list of user ids.
+**Expert sample** (L55, D63, D99). ``app_settings.landscape_experts`` holds a JSON list of
+user ids. With S9 on an expert is compared with S9: the pool is the assessed cards and issued
+probes, and each judgment stores its assessment (``landscape_assessment_id``). With S9 off an
+expert is compared with S6 (design 2026-12-03 O1, C2): the pool is the active epoch's
+single-idea cards and the issued probes whose idea has a passed S6 at its current version in
+the active epoch, and each judgment stores that S6 record (``landscape_deep_id``).
 """
 from __future__ import annotations
 
@@ -42,7 +50,7 @@ from src.landscaping import epochs
 from src.landscaping.criteria import load_criteria
 from src.landscaping.s9_switch import final_enabled
 from src.landscaping.stages.final import _label_in_flight
-from src.landscaping.stages.opportunities import make_probe
+from src.landscaping.stages.opportunities import current_passed_deep, make_probe
 from src.landscaping.stages.rerank import card_order
 from src.models import AppSetting, User
 from src.models.landscape import (
@@ -140,13 +148,42 @@ async def _done_assessments(
     return {(opp, version): row_id for opp, version, row_id in rows}
 
 
+async def _current_s6(
+    db: AsyncSession, epoch_id: uuid.UUID, versions: Iterable[LandscapeOpportunityVersion]
+) -> dict[uuid.UUID, uuid.UUID]:
+    """``opportunity_id -> S6 record id`` for each single-idea version whose idea, resolved by
+    key in ``epoch_id``, has a passed S6 at its current version there
+    (``opportunities.current_passed_deep``, the record the page shows). Versions with another
+    member count, or whose idea is absent from the epoch or has no such record, are left out."""
+    keyed = {
+        v.opportunity_id: v.member_idea_keys[0]
+        for v in versions if len(v.member_idea_keys or []) == 1
+    }
+    if not keyed:
+        return {}
+    ideas = {
+        key: (idea_id, version_hash)
+        for key, idea_id, version_hash in (
+            await db.execute(
+                select(LandscapeIdea.idea_key, LandscapeIdea.id, LandscapeIdea.version_hash)
+                .where(LandscapeIdea.epoch_id == epoch_id,
+                       LandscapeIdea.idea_key.in_(set(keyed.values())))
+            )
+        ).all()
+    }
+    deep = await current_passed_deep(
+        db, epoch_id, {idea_id: version_hash or "" for idea_id, version_hash in ideas.values()}
+    )
+    return {
+        opp: deep[ideas[key][0]].id
+        for opp, key in keyed.items() if key in ideas and ideas[key][0] in deep
+    }
+
+
 async def _blind_due(db: AsyncSession, issue_on: date) -> bool:
     """Whether the batch issued on ``issue_on`` is due blind: three batches issued before it
-    since the last blind one (L54). A deferred blind batch (D62) stays due. Never with
-    ``final_enabled`` off: a blind batch hides S9's calls and its probes wait for S9, so no
-    batch is blind and ``draw_probes`` draws none (``s9_switch``)."""
-    if not final_enabled():
-        return False
+    since the last blind one (L54). A deferred blind batch (D62) stays due. The same with S9
+    on or off (D98)."""
     rows = (
         await db.execute(
             select(LandscapeReviewBatch.blind)
@@ -295,11 +332,12 @@ async def draw_probes(db_factory, *, for_issue_on: date) -> list[uuid.UUID]:
     """The probe opportunities for the blind batch to be issued on ``for_issue_on`` (spec
     §10.6, D62); [] when that batch is not due blind or there is no active epoch.
 
-    Called one batch cycle ahead, so S6 (full text included, L64) and S9 can run on the probes
-    before issue; safe to call every loop. Each call first retires every drawn, unissued probe
-    that must be replaced (see the module docstring), then draws fresh ideas at random from
-    ranks K+1…5K of the active cut until there are ``PROBES_PER_BLIND``, never an idea that has
-    been a probe before. Fewer come back when the ranks run out. Issued probes are not touched.
+    Called one batch cycle ahead, so S6 (full text included, L64), and S9 when it is on, can
+    run on the probes before issue; safe to call every loop. Probes are drawn with S9 on or off
+    (D98). Each call first retires every drawn, unissued probe that must be replaced (see the
+    module docstring), then draws fresh ideas at random from ranks K+1…5K of the active cut
+    until there are ``PROBES_PER_BLIND``, never an idea that has been a probe before. Fewer
+    come back when the ranks run out. Issued probes are not touched.
     """
     async with db_factory() as db:
         epoch = await epochs.active_epoch(db)
@@ -316,14 +354,20 @@ async def draw_probes(db_factory, *, for_issue_on: date) -> list[uuid.UUID]:
 
 
 async def _ready_probes(db: AsyncSession, epoch_id: uuid.UUID) -> list[uuid.UUID] | None:
-    """The two oldest drawn probes when both are ready for issue (drawn in the active epoch,
-    not due for replacement, S9 ``done``); None otherwise (D62)."""
+    """The two oldest drawn probes when both are ready for issue (drawn in the active epoch
+    ``epoch_id``, not due for replacement); None otherwise (D62). With S9 on each also needs a
+    ``done`` S9 of its version in the epoch; with S9 off its idea, resolved by key in the
+    epoch, needs a passed S6 at its current version there (D98, design 2026-12-03 §6.1)."""
     pending = (await _pending_probes(db))[:PROBES_PER_BLIND]
     if len(pending) < PROBES_PER_BLIND:
         return None
-    done = await _done_assessments(db, epoch_id)
+    if final_enabled():
+        done = await _done_assessments(db, epoch_id)
+        ready = {v.opportunity_id for v in pending if (v.opportunity_id, v.version) in done}
+    else:
+        ready = set(await _current_s6(db, epoch_id, pending))
     for version in pending:
-        if version.epoch_id != epoch_id or (version.opportunity_id, version.version) not in done:
+        if version.epoch_id != epoch_id or version.opportunity_id not in ready:
             return None
         if await _probe_failure(db, version) is not None:
             return None
@@ -521,14 +565,21 @@ async def _experts(db: AsyncSession) -> list[User]:
 
 
 async def _sample_pool(db: AsyncSession, epoch_id: uuid.UUID) -> dict[uuid.UUID, uuid.UUID]:
-    """Assessed and probe cards (L55): live opportunities with a ``done`` assessment of their
-    latest version in the epoch, probes only once issued. Opportunity -> assessment id. Empty
-    with S9 off (``s9_switch``): an expert sample compares an expert with S9's calls, and S9
-    rows stored before the switch are not read."""
-    if not final_enabled():
-        return {}
-    done = await _done_assessments(db, epoch_id)
+    """The cards an expert sample draws from (L55), probes only once issued.
+
+    With S9 on: live opportunities with a ``done`` assessment of their latest version in the
+    epoch; opportunity -> assessment id. With S9 off (D99, design 2026-12-03 O1, C5): live
+    non-probe opportunities whose latest version is the epoch's and has exactly one idea, plus
+    issued probes, each only when its idea, resolved by key in the epoch (a probe's version
+    may belong to a retired epoch), has a passed S6 at its current version there;
+    opportunity -> that S6 record's id."""
     issued = await _issued_ids(db)
+    if not final_enabled():
+        candidates = [
+            v for v in await _latest_versions(db, probe=False) if v.epoch_id == epoch_id
+        ] + [v for v in await _latest_versions(db, probe=True) if v.opportunity_id in issued]
+        return await _current_s6(db, epoch_id, candidates)
+    done = await _done_assessments(db, epoch_id)
     pool: dict[uuid.UUID, uuid.UUID] = {}
     for probe in (False, True):
         for v in await _latest_versions(db, probe=probe):
@@ -555,19 +606,23 @@ async def _engaged(db: AsyncSession, user_id: uuid.UUID) -> set[uuid.UUID]:
 
 async def expert_sample(db_factory, *, quarter: str) -> list[uuid.UUID]:
     """Draw the quarter's expert sample (spec §10.6; L55, D63): for each marked expert,
-    ``EXPERT_SAMPLE_SIZE`` items at random (fewer when the pool runs short) from the assessed
-    and probe cards on which they have no quick decision or review. ``quarter`` is ``YYYY-Qn``.
+    ``EXPERT_SAMPLE_SIZE`` items at random (fewer when the pool runs short) from the
+    ``_sample_pool`` cards on which they have no quick decision or review. ``quarter`` is
+    ``YYYY-Qn``.
 
-    Writes one open ``LandscapeExpertJudgment`` per item, holding the assessment it will be
-    compared with and whether the item was in a batch issued before the draw; returns their
-    ids. An expert who already has items for ``quarter`` is skipped, so a repeated call draws
-    nothing new.
+    Writes one open ``LandscapeExpertJudgment`` per item, holding what it will be compared
+    with, fixed at the draw: with S9 on the assessment (``landscape_assessment_id``), with S9
+    off the S6 record (``landscape_deep_id``, assessment left NULL; D99, design 2026-12-03
+    C2); and whether the item was in a batch issued before the draw. Returns their ids. An
+    expert who already has items for ``quarter`` is skipped, so a repeated call draws nothing
+    new.
     """
     async with db_factory() as db:
         experts = await _experts(db)
         epoch = await epochs.active_epoch(db)
         if epoch is None or not experts:
             return []
+        s9_on = final_enabled()
         pool = await _sample_pool(db, epoch.id)
         issued = await _issued_ids(db)
         made: list[uuid.UUID] = []
@@ -581,7 +636,8 @@ async def expert_sample(db_factory, *, quarter: str) -> list[uuid.UUID]:
                 row = J(
                     id=uuid.uuid4(), opportunity_id=opportunity_id, expert_id=expert.id,
                     expert_name=expert.name, quarter=quarter,
-                    landscape_assessment_id=pool[opportunity_id],
+                    landscape_assessment_id=pool[opportunity_id] if s9_on else None,
+                    landscape_deep_id=None if s9_on else pool[opportunity_id],
                     issued_before_draw=opportunity_id in issued,
                 )
                 db.add(row)

@@ -1,5 +1,5 @@
 """Weekly review batches, blind-batch probes and the expert sample against Postgres (spec
-§13.1, §10.6, §7.9; L45-L47, L52-L55, D30, D48, D50, D62, D63).
+§13.1, §10.6, §7.9; L45-L47, L52-L55, D30, D48, D50, D62, D63, D98, D99).
 
 Every session shares one connection whose outer transaction rolls back. Opportunities,
 assessments, cuts and batches are written directly; probes are made by ``draw_probes``
@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import get_settings
@@ -323,6 +323,64 @@ def _rank(cards: list[_Card]) -> dict[uuid.UUID, int]:
     return {card.opp: n for n, card in enumerate(cards)}
 
 
+def _s9_off(monkeypatch) -> None:
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+
+
+async def _deep_id(db_factory, idea_id: uuid.UUID) -> uuid.UUID:
+    """The id of the idea's one S6 record."""
+    async with db_factory() as db:
+        return await db.scalar(select(LandscapeDeep.id).where(LandscapeDeep.idea_id == idea_id))
+
+
+async def _set_deep_version(db_factory, idea_id: uuid.UUID, idea_version: str) -> None:
+    async with db_factory() as db:
+        await db.execute(
+            update(LandscapeDeep).where(LandscapeDeep.idea_id == idea_id)
+            .values(idea_version=idea_version)
+        )
+        await db.commit()
+
+
+async def _drop_deep(db_factory, idea_id: uuid.UUID) -> None:
+    async with db_factory() as db:
+        await db.execute(delete(LandscapeDeep).where(LandscapeDeep.idea_id == idea_id))
+        await db.commit()
+
+
+async def _two_idea_card(db_factory, epoch_id: uuid.UUID, ideas: list[_Idea]) -> uuid.UUID:
+    """One labelled opportunity holding every idea in ``ideas``."""
+    async with db_factory() as db:
+        opp = LandscapeOpportunity(id=uuid.uuid4(), version_counter=1)
+        db.add(opp)
+        await db.flush()
+        db.add(LandscapeOpportunityVersion(
+            opportunity_id=opp.id, version=1, epoch_id=epoch_id,
+            member_idea_keys=[i.key for i in ideas], label="Invented pair", status="done",
+        ))
+        await db.commit()
+        return opp.id
+
+
+async def _issue_directly(db_factory, issued_on: date, opportunity_id: uuid.UUID) -> None:
+    """A past normal batch holding one card, written directly."""
+    batch_id = await _batch(db_factory, issued_on)
+    async with db_factory() as db:
+        db.add(LandscapeReviewBatchItem(batch_id=batch_id, opportunity_id=opportunity_id))
+        await db.commit()
+
+
+async def _pool(db_factory, epoch_id: uuid.UUID) -> dict[uuid.UUID, uuid.UUID]:
+    async with db_factory() as db:
+        return await review_batches._sample_pool(db, epoch_id)
+
+
+async def _probe_ideas(db_factory, ideas: list[_Idea], probes) -> list[_Idea]:
+    """The idea of each probe, in the probes' order."""
+    by_key = {i.key: i for i in ideas}
+    return [by_key[key] for key in await _probe_keys(db_factory, probes)]
+
+
 # --- weekly batches -------------------------------------------------------------------------
 
 
@@ -354,9 +412,9 @@ async def test_ten_cards_same_batch_for_all(db_factory):
 
 
 @pytest.mark.asyncio
-async def test_s9_off_issues_unassessed_cards_in_card_order_never_blind(db_factory, monkeypatch):
+async def test_s9_off_issues_unassessed_cards_in_card_order(db_factory, monkeypatch):
     """S9 off (``s9_switch``): no assessment is waited for, cards go in card order (the best
-    member's S7 position, else S5), and the fourth batch is not blind: no probe is drawn."""
+    member's S7 position, else S5), and a two-idea card whose S8 label is owed waits."""
     monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
     epoch = await _epoch(db_factory)
     ideas = await _ideas(db_factory, epoch, 14, k=14)
@@ -383,10 +441,8 @@ async def test_s9_off_issues_unassessed_cards_in_card_order_never_blind(db_facto
         ))
         db.add(LandscapeRanking(epoch_id=epoch, idea_id=pair[0].id, position=0))
         await db.commit()
-    await _past_batches(db_factory, 3)
 
-    assert await review_batches.draw_probes(db_factory, for_issue_on=week(4)) == []
-    batch_id = await review_batches.issue_weekly_batch(db_factory, today=week(4))
+    batch_id = await review_batches.issue_weekly_batch(db_factory, today=week(1))
 
     assert (await _get(db_factory, LandscapeReviewBatch, batch_id)).blind is False
     items = await _items(db_factory, batch_id)
@@ -619,6 +675,99 @@ async def test_probe_not_ready_makes_a_normal_batch_and_the_next_blind(db_factor
 
 
 @pytest.mark.asyncio
+async def test_s9_off_fourth_batch_blind_with_s6_ready_probes(db_factory, monkeypatch, scripted):
+    """S9 off (D98): the fourth batch is blind once both probes' ideas have a passed S6 at
+    their current version in the active epoch."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 30, k=10, deep="pending")
+    await _cards(db_factory, epoch, ideas[:10], assessed=False)
+    await _past_batches(db_factory, 3)
+    probes = await review_batches.draw_probes(db_factory, for_issue_on=week(4))
+    assert len(probes) == 2
+    for idea in await _probe_ideas(db_factory, ideas, probes):
+        await _set_deep(db_factory, idea.id, "done")
+
+    batch_id = await review_batches.issue_weekly_batch(db_factory, today=week(4))
+
+    assert (await _get(db_factory, LandscapeReviewBatch, batch_id)).blind is True
+    items = await _items(db_factory, batch_id)
+    assert len(items) == 10
+    assert {i.opportunity_id for i in items if i.is_probe} == set(probes)
+    assert sorted(i.position for i in items) == list(range(1, 11))
+
+
+@pytest.mark.asyncio
+async def test_s9_off_probe_not_ready_makes_a_normal_batch_and_the_next_blind(
+    db_factory, monkeypatch
+):
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 40, k=12, deep="pending")
+    await _cards(db_factory, epoch, ideas[:12], assessed=False)
+    await _past_batches(db_factory, 3)
+    probes = await review_batches.draw_probes(db_factory, for_issue_on=week(4))
+    assert len(probes) == 2
+
+    normal = await review_batches.issue_weekly_batch(db_factory, today=week(4))
+
+    assert (await _get(db_factory, LandscapeReviewBatch, normal)).blind is False
+    items = await _items(db_factory, normal)
+    assert len(items) == 10
+    assert all(not i.is_probe and i.position is None for i in items)
+    assert not {i.opportunity_id for i in items} & set(probes)
+
+    for idea in await _probe_ideas(db_factory, ideas, probes):
+        await _set_deep(db_factory, idea.id, "done")
+    blind = await review_batches.issue_weekly_batch(db_factory, today=week(5))
+
+    assert (await _get(db_factory, LandscapeReviewBatch, blind)).blind is True
+    items = await _items(db_factory, blind)
+    assert {i.opportunity_id for i in items if i.is_probe} == set(probes)
+    assert sorted(i.position for i in items) == list(range(1, len(items) + 1))
+
+
+@pytest.mark.asyncio
+async def test_s9_off_probe_not_ready_with_only_an_older_s6(db_factory, monkeypatch):
+    """A probe whose idea has a passed S6 only at an older version is not ready: the page
+    would show an out-of-date record."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 40, k=12)
+    await _cards(db_factory, epoch, ideas[:12], assessed=False)
+    await _past_batches(db_factory, 3)
+    probes = await review_batches.draw_probes(db_factory, for_issue_on=week(4))
+    assert len(probes) == 2
+    for idea in await _probe_ideas(db_factory, ideas, probes):
+        await _set_deep_version(db_factory, idea.id, "old")
+
+    batch_id = await review_batches.issue_weekly_batch(db_factory, today=week(4))
+
+    assert (await _get(db_factory, LandscapeReviewBatch, batch_id)).blind is False
+    items = await _items(db_factory, batch_id)
+    assert all(not i.is_probe and i.position is None for i in items)
+    assert not {i.opportunity_id for i in items} & set(probes)
+
+
+@pytest.mark.asyncio
+async def test_s9_on_blind_still_waits_for_s9(db_factory):
+    """S9 on: a passed S6 does not make a probe ready; it waits for a ``done`` S9."""
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 40, k=12)
+    await _cards(db_factory, epoch, ideas[:12])
+    await _past_batches(db_factory, 3)
+    probes = await review_batches.draw_probes(db_factory, for_issue_on=week(4))
+    assert len(probes) == 2
+
+    batch_id = await review_batches.issue_weekly_batch(db_factory, today=week(4))
+
+    assert (await _get(db_factory, LandscapeReviewBatch, batch_id)).blind is False
+    items = await _items(db_factory, batch_id)
+    assert all(not i.is_probe and i.position is None for i in items)
+    assert not {i.opportunity_id for i in items} & set(probes)
+
+
+@pytest.mark.asyncio
 async def test_replaced_probe_retired(db_factory, scripted):
     epoch = await _epoch(db_factory)
     ideas = await _ideas(db_factory, epoch, 30, k=8)
@@ -778,4 +927,82 @@ async def test_expert_sample_ten_per_expert(db_factory):
         assert len(mine) == 10 and len(set(mine)) == 10
     sampled = {r.opportunity_id for r in rows}
     assert unassessed.opp not in sampled and pending_probe not in sampled
+    assert await review_batches.expert_sample(db_factory, quarter="2026-Q4") == []
+
+
+@pytest.mark.asyncio
+async def test_s9_off_pool_single_idea_cards_with_current_s6(db_factory, monkeypatch):
+    """S9 off (D99, O1): only single-idea cards whose idea has a passed S6 at its current
+    version; the pool holds that S6 record."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 4, k=4)
+    (single,) = await _cards(db_factory, epoch, ideas[:1], assessed=False)
+    await _two_idea_card(db_factory, epoch, ideas[1:3])
+    await _drop_deep(db_factory, ideas[3].id)
+    await _cards(db_factory, epoch, ideas[3:], assessed=False)
+
+    assert await _pool(db_factory, epoch) == {single.opp: await _deep_id(db_factory, ideas[0].id)}
+
+
+@pytest.mark.asyncio
+async def test_s9_off_pool_skips_idea_with_only_an_older_s6(db_factory, monkeypatch):
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 2, k=2)
+    current, older = await _cards(db_factory, epoch, ideas, assessed=False)
+    await _set_deep_version(db_factory, ideas[1].id, "old")
+
+    pool = await _pool(db_factory, epoch)
+
+    assert older.opp not in pool
+    assert pool == {current.opp: await _deep_id(db_factory, ideas[0].id)}
+
+
+@pytest.mark.asyncio
+async def test_s9_off_pool_takes_issued_probes_only(db_factory, monkeypatch):
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 20, k=2)
+    probe = await make_probe(db_factory, epoch_id=epoch, idea_id=ideas[5].id)
+
+    assert await _pool(db_factory, epoch) == {}
+
+    await _issue_directly(db_factory, week(1), probe)
+    assert await _pool(db_factory, epoch) == {probe: await _deep_id(db_factory, ideas[5].id)}
+
+
+@pytest.mark.asyncio
+async def test_s9_off_expert_sample_stores_the_s6_record(db_factory, monkeypatch):
+    """S9 off (D99, C2): each judgment holds the S6 record it is compared with, no
+    assessment; the draw rules are unchanged."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 12, k=12)
+    cards = await _cards(db_factory, epoch, ideas, assessed=False)
+    await review_batches.issue_weekly_batch(db_factory, today=week(1))
+    (expert,) = await _users(db_factory, "Invented Expert Cedar")
+    await _decide(db_factory, expert, cards[0])
+    async with db_factory() as db:
+        db.add(LandscapeReview(
+            opportunity_id=cards[1].opp, reviewer_id=expert.id, reviewer_name=expert.name,
+            score=3, landscape_assessment_id=None,
+        ))
+        await db.commit()
+    await _set_experts(db_factory, [str(expert.id)])
+    pool = await _pool(db_factory, epoch)
+
+    made = await review_batches.expert_sample(db_factory, quarter="2026-Q4")
+
+    async with db_factory() as db:
+        rows = (await db.scalars(select(LandscapeExpertJudgment))).all()
+    assert sorted(r.id for r in rows) == sorted(made)
+    by_opp = {r.opportunity_id: r for r in rows}
+    assert set(by_opp) == {c.opp for c in cards[2:]}
+    for card, idea in zip(cards[2:], ideas[2:], strict=True):
+        row = by_opp[card.opp]
+        assert row.landscape_deep_id == pool[card.opp] == await _deep_id(db_factory, idea.id)
+        assert row.landscape_assessment_id is None
+        assert row.issued_before_draw is (card in cards[:10])
+        assert row.submitted_at is None and row.expert_id == expert.id
     assert await review_batches.expert_sample(db_factory, quarter="2026-Q4") == []
