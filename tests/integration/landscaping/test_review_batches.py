@@ -1034,6 +1034,27 @@ async def test_s9_off_pool_retired_epoch_probe_takes_the_record_the_page_shows(
 
 
 @pytest.mark.asyncio
+async def test_s9_off_pool_skips_every_card_of_an_open_blind_batch(db_factory, monkeypatch):
+    """S9 off (F2): an in-cut card of a blind batch no later batch has superseded is kept out
+    too, since an expert's judgment on it would show in the S6 report as in-cut and so tell
+    the remaining cards of that batch apart."""
+    _s9_off(monkeypatch)
+    epoch = await _epoch(db_factory)
+    ideas = await _ideas(db_factory, epoch, 3, k=3)
+    cards = await _cards(db_factory, epoch, ideas, assessed=False)
+    batch_id = await _batch(db_factory, week(1), blind=True)
+    async with db_factory() as db:
+        db.add(LandscapeReviewBatchItem(batch_id=batch_id, opportunity_id=cards[0].opp,
+                                        position=1))
+        await db.commit()
+
+    assert set(await _pool(db_factory, epoch)) == {cards[1].opp, cards[2].opp}
+
+    await _batch(db_factory, week(2))
+    assert set(await _pool(db_factory, epoch)) == {c.opp for c in cards}
+
+
+@pytest.mark.asyncio
 async def test_s9_off_expert_never_redrawn_an_earlier_item(db_factory, monkeypatch):
     """S9 off: an item an expert was drawn before, any quarter, is not drawn for them again:
     after submitting they have seen S6's calls on it, and a second judgment would count one

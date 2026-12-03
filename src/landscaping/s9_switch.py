@@ -29,7 +29,8 @@ because Scripps does not evaluate opportunities the way the S9 rubric does; prod
 - the pages read no S9 row: a card is its S8 label, its S7 rank and its members' S6
   records and sources, and nothing says an assessment is missing (``landscape_view``); a
   blind card hides its S6 provisional scores and rationales until the viewer decides, every
-  card of an open blind batch shows no rank until a later batch supersedes it (F2), and a
+  card of a blind batch shows no rank until a later batch supersedes it and the viewer has
+  decided (F2, D56), and a
   probe's ideas are read in the active epoch once its idea has a passed S6 at its current
   version there, so a probe shows the same epoch's S6 as its in-cut neighbours.
 

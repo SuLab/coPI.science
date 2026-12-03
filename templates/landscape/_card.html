@@ -50,7 +50,7 @@
             {% endif %}
         </div>
     </div>
-    {% if card.blind_hidden %}<p class="landscape-blind-note mt-1 text-sm text-gray-600">This card is in a blind batch: on this card, the recommendation, score, band and flag counts are hidden until you record your decision.</p>{% endif %}
+    {% if card.blind_hidden %}<p class="landscape-blind-note mt-1 text-sm text-gray-600">This card is in a blind batch: {% if s9 %}on this card, the recommendation, score, band and flag counts are hidden until you record your decision.{% else %}its rank is hidden until you record your decision and the next batch is issued, and the in-depth analysis's provisional scores until you record your decision.{% endif %}</p>{% endif %}
     {% if card.expert_hidden %}<p class="landscape-expert-note mt-1 text-sm text-gray-600">This is one of your expert opportunities: the pipeline's own calls are hidden until you submit your judgment.</p>{% endif %}
     {% if s9 and card.no_assessment %}
     <p class="landscape-no-assessment mt-2 text-sm text-amber-800">No completed assessment under the current criteria{% if card.failure and card.failure.status %} ({{ card.failure.status }}){% endif %}.{% if card.history_assessment_id %} Its page shows the last earlier one as history.{% endif %}</p>

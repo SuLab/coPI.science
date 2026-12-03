@@ -113,7 +113,7 @@
 <section class="landscape-this-week mb-8">
     <h2 class="text-lg font-semibold text-gray-900 mb-1">This week's batch</h2>
     {% if batch.this_week %}
-    <p class="text-sm text-gray-600 mb-3">Issued {{ batch.this_week.issued_on }}{% if batch.this_week.blind %} · a blind batch: its cards are shuffled, and each hides the recommendation, score, band and flag counts until you decide{% endif %}.</p>
+    <p class="text-sm text-gray-600 mb-3">Issued {{ batch.this_week.issued_on }}{% if batch.this_week.blind %} · a blind batch: its cards are shuffled, and {% if s9 %}each hides the recommendation, score, band and flag counts until you decide{% else %}none shows a rank until you have decided and the next batch is issued; each hides the in-depth analysis's provisional scores until you decide{% endif %}{% endif %}.</p>
     {% if s9 and batch.tiles %}
     {{ tiles_grid(batch.tiles) }}
     <p class="text-xs text-gray-600 mb-4">Counts cover this week's batch.</p>

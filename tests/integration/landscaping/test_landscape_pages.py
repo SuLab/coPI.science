@@ -441,6 +441,31 @@ async def test_blind_card_markup(client, db_session):
     assert "landscape-cost-line" in card and "1 month" in text
 
 
+async def test_blind_batch_line_says_what_s9_off_hides(client, db_session, monkeypatch):
+    """The week's blind-batch line names what a blind card hides: with S9 on the
+    recommendation, score, band and flag counts; with S9 off (D98) the rank, until the viewer
+    has decided and the next batch is issued, and the S6 provisional scores."""
+    opportunity_id = await seed_landscape_opportunity(db_session)
+    batch = await db_session.scalar(
+        select(LandscapeReviewBatch).join(
+            LandscapeReviewBatchItem, LandscapeReviewBatchItem.batch_id == LandscapeReviewBatch.id
+        ).where(LandscapeReviewBatchItem.opportunity_id == opportunity_id)
+    )
+    batch.blind = True
+    await db_session.flush()
+    reviewer = await factories.make_user(db_session, user_role=USER_ROLE_REVIEWER)
+    on = _plain((await _get(client, reviewer, _LIST)).text)
+    assert "each hides the recommendation, score, band and flag counts until you decide" in on
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    off = _plain((await _get(client, reviewer, _LIST)).text)
+    assert "none shows a rank until you have decided and the next batch is issued" in off
+    assert "its rank is hidden until you record your decision and the next batch is issued" in off
+    assert "recommendation, score, band" not in off
+    detail = _plain((await _get(client, reviewer, f"{_LIST}/{opportunity_id}")).text)
+    assert "the rank until you have decided and the next batch is issued" in detail
+    assert "the score, band, dimension scores" not in detail
+
+
 async def test_compact_card_markup(client, db_session):
     """The comparison page (D95): the compact card prints the pitch's first two sentences, the
     cost line and, in grey beside the chip, the score and band; no key points, no "Why this

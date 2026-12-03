@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete
+from sqlalchemy import delete, event
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.landscaping import ledger, reports
@@ -417,6 +417,29 @@ async def test_expert_s6_record_gone_is_counted(db_factory):
     stats = metrics["expert_agreement_s6"]["independent"]
     assert stats["record_gone"] == 1
     assert stats["items"] == 1
+
+
+async def test_expert_s6_report_runs_a_fixed_number_of_queries(db_factory):
+    """The S6 report's statements do not grow with the number of judgments (batched loads)."""
+    async def statements(n: int) -> int:
+        async with db_factory() as db:
+            for _ in range(n):
+                await _s6_item(db)
+            await db.flush()
+            sync_conn = (await db.connection()).sync_connection
+            seen: list[str] = []
+
+            def count(conn, cursor, statement, parameters, context, executemany):
+                seen.append(statement)
+
+            event.listen(sync_conn, "before_cursor_execute", count)
+            try:
+                await reports._expert_agreement_s6(db)
+            finally:
+                event.remove(sync_conn, "before_cursor_execute", count)
+            return len(seen)
+
+    assert await statements(1) == await statements(4)
 
 
 async def test_expert_s6_agreement_counts_and_rates(db_factory):

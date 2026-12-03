@@ -233,7 +233,8 @@ index name, test layout, and the D-row wording.
 The plan audit and the semantic review of the implementation found these; each is fixed in
 code and tested:
 
-- **A1. Probes join the expert pool only once their blind batch is superseded.** The S6
+- **A1. No card of an open blind batch joins the expert pool; probes join once their blind
+  batch is superseded.** The S6
   report splits recommendations by in-cut against probe; a probe drawn from an open blind
   batch would let a viewer of the metrics tell a card of that batch is a probe (F2).
 - **A2. A probe switches to the active epoch only once its idea has a passed S6 at its
@@ -250,7 +251,18 @@ code and tested:
 - **A6. Words:** every card of an open blind batch shows no rank until a later batch
   supersedes it (not "until you decide"); D99 states the S9-on effects.
 
-Residual, accepted: version times are the database's transaction time and `submitted_at` the
-app's clock, so a judgment submitted while an activation transaction was open can be left out
-as `card_changed` (the safe direction).
+- **A7.** The Landscape page's blind-batch line, the blind card's note (full and compact) and
+  the detail page's blind note say what a blind card hides with S9 off
+  (no rank until the viewer has decided and the next batch is issued; S6 provisional scores
+  until the viewer decides), and a test pins the S6 report's fixed query count.
+
+Residuals, accepted (re-audit, 2026-12-03):
+- Version times are the database's transaction time and `submitted_at` the app's clock, so a
+  judgment submitted while an activation transaction was open can be left out as
+  `card_changed` (the safe direction).
+- A superseded probe whose idea has no passed S6 at its current version in the active epoch
+  reads its version epoch's ideas and so shows no rank (before, with S9 off, no probe existed).
+- If an S6 record is deleted by hand, the foreign key sets the judgment's `landscape_deep_id`
+  NULL, and the row then looks like an S9-based judgment with a deleted assessment (counted
+  as `record_gone` in the S6 report). Nothing in the code deletes S6 records.
 

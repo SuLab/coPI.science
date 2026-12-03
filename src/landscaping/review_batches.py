@@ -575,14 +575,17 @@ async def _sample_pool(db: AsyncSession, epoch_id: uuid.UUID) -> dict[uuid.UUID,
     probes of superseded blind batches, each only when its idea, resolved by key in the epoch
     (a probe's version
     may belong to a retired epoch), has a passed S6 at its current version there;
-    opportunity -> that S6 record's id. With S9 off a probe joins only once its blind batch
-    is superseded: the S6 report splits an expert's recommendation by in-cut against probe,
-    which must not tell anyone a card of an open blind batch is a probe (F2)."""
+    opportunity -> that S6 record's id. With S9 off no card of an open (not yet superseded)
+    blind batch joins, probe or in-cut: the S6 report splits an expert's recommendation by
+    in-cut against probe and lists disagreements, which must not tell anyone which cards of
+    an open blind batch are probes (F2)."""
     issued = await _issued_ids(db)
     if not final_enabled():
         revealed = await _revealed_probe_ids(db)
+        open_blind = await _open_blind_ids(db)
         candidates = [
-            v for v in await _latest_versions(db, probe=False) if v.epoch_id == epoch_id
+            v for v in await _latest_versions(db, probe=False)
+            if v.epoch_id == epoch_id and v.opportunity_id not in open_blind
         ] + [v for v in await _latest_versions(db, probe=True) if v.opportunity_id in revealed]
         return await _current_s6(db, epoch_id, candidates)
     done = await _done_assessments(db, epoch_id)
@@ -605,6 +608,19 @@ async def _revealed_probe_ids(db: AsyncSession) -> set[uuid.UUID]:
     return set((await db.scalars(
         select(BI.opportunity_id).join(B, B.id == BI.batch_id)
         .where(BI.is_probe.is_(True), B.issued_on < latest)
+    )).all())
+
+
+async def _open_blind_ids(db: AsyncSession) -> set[uuid.UUID]:
+    """Every card of a blind batch no later batch has superseded yet (F2,
+    ``landscape_view._Issued.open_blind``)."""
+    B, BI = LandscapeReviewBatch, LandscapeReviewBatchItem
+    latest = await db.scalar(select(func.max(B.issued_on)))
+    if latest is None:
+        return set()
+    return set((await db.scalars(
+        select(BI.opportunity_id).join(B, B.id == BI.batch_id)
+        .where(B.blind.is_(True), B.issued_on >= latest)
     )).all())
 
 
