@@ -13,13 +13,17 @@ compare with (``expected``). Item kinds and the stages whose change runs them:
   stored S6 and S9 outputs (origin ``frozen``);
 - ``pair`` (S7 and the S5 tie-break): 30 answered comparisons of the active epoch;
 - ``similarity`` (S8): 30 similarity verdicts of the active epoch; labels are never scored;
-- ``expert``: submitted expert judgments (§10.6), with the active epoch's recommendation.
+- ``expert``: submitted expert judgments (§10.6), with the active epoch's recommendation;
+- ``expert_deep`` (S6): submitted S6-based expert judgments (S9 off; design 2026-12-03 C3,
+  C6), with the expert's gates and scores and the active epoch's stored S6 ones.
 
 **The gate** (``run_regression``) asks the candidate epoch's own prompts, models and rubric
 (``epochs.epoch_inputs``) for each item of the stages its change touches, and holds the epoch
-when any stage misses its threshold or has no item to check (expert, pair and similarity items
-excepted: ``EMPTY_ALLOWED_KINDS``), or when its change touches stages but no item of any of them
-was checked. With no active epoch only the S2-S4 items are checked (D65).
+when any stage misses its threshold or has no item to check (expert, expert_deep, pair and
+similarity items excepted: ``EMPTY_ALLOWED_KINDS``), or when its change touches stages but no
+item of any of them was checked. The expert kinds have no fixed threshold: the candidate passes
+when it agrees with the experts at least as often as the active epoch's stored calls. With no
+active epoch only the S2-S4 items are checked (D65).
 The candidate is judged on the set version current when it was created, or the first version
 when it predates every version.
 
@@ -38,7 +42,7 @@ from typing import Any
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.landscaping import comparator, epochs, intake
+from src.landscaping import comparator, epochs, intake, reports
 from src.landscaping.epochs import EpochInputs
 from src.landscaping.eval.bakeoff import (
     KEPT,
@@ -91,16 +95,18 @@ KIND_STAGES: dict[str, tuple[str, ...]] = {
     "similarity": ("similarity",),
     "final": ("final",),
     "expert": ("final",),
+    "expert_deep": ("deep",),
 }
 #: All an epoch is checked on while none is active (D65).
 FIRST_EPOCH_KINDS = ("screen", "extract", "triage")
 #: The kinds a set version may hold none of without failing the gate: no submitted expert
-#: judgment is a normal state (§10.6), and ``pair`` and ``similarity`` items exist only when
-#: the active cut produced comparisons or related pairs, which a small active landscape (K = 1)
-#: never does. Any other touched kind with no items (S2-S4, ``deep``, ``final``) fails its
-#: stage, so an unchecked change is held for an admin (L28) rather than passed; and a run whose
-#: touched kinds are all allowed-empty and all empty checked nothing, so it is held too.
-EMPTY_ALLOWED_KINDS = frozenset({"expert", "pair", "similarity"})
+#: judgment (S9- or S6-based) is a normal state (§10.6), and ``pair`` and ``similarity`` items
+#: exist only when the active cut produced comparisons or related pairs, which a small active
+#: landscape (K = 1) never does. Any other touched kind with no items (S2-S4, ``deep``,
+#: ``final``) fails its stage, so an unchecked change is held for an admin (L28) rather than
+#: passed; and a run whose touched kinds are all allowed-empty and all empty checked nothing,
+#: so it is held too.
+EMPTY_ALLOWED_KINDS = frozenset({"expert", "expert_deep", "pair", "similarity"})
 
 # The §10.4 pass rule for S6-S9 (S2-S4 use the §10.1 thresholds in ``eval.bakeoff``).
 DEEP_MIN_GATES = 0.90
@@ -434,6 +440,61 @@ async def _expert_items(db: AsyncSession, active_id: uuid.UUID | None) -> list[d
     return items
 
 
+async def _expert_deep_items(db_factory, active_id: uuid.UUID | None) -> list[dict]:
+    """One item per submitted S6-based expert judgment (S9 off; design 2026-12-03 C3) whose
+    compared S6 record still exists, whose card was unchanged at submission
+    (``reports.s6_judgment_counts``, C6), and whose idea (by ``idea_key``) is in the active
+    epoch; none without an active epoch. The item asks that idea's S6 dossier in the active
+    epoch and expects the expert's gates and scores (``expert``) and the active epoch's stored
+    S6 ones (``active``): its passed S6 at the idea's current version, else the compared
+    record."""
+    if active_id is None:
+        return []
+    J = LandscapeExpertJudgment
+    # (ref without the dossier, idea id, expected), read before the session closes.
+    found: list[tuple[dict, uuid.UUID, dict]] = []
+    async with db_factory() as db:
+        judgments = (
+            await db.scalars(
+                select(J)
+                .where(J.submitted_at.is_not(None), J.landscape_deep_id.is_not(None))
+                .order_by(J.submitted_at, J.id)
+            )
+        ).all()
+        for judgment in judgments:
+            compared = await db.get(LandscapeDeep, judgment.landscape_deep_id)
+            if compared is None or not await reports.s6_judgment_counts(db, judgment, compared):
+                continue
+            key = await db.scalar(
+                select(LandscapeIdea.idea_key).where(LandscapeIdea.id == compared.idea_id)
+            )
+            idea = None if key is None else await db.scalar(
+                select(LandscapeIdea).where(
+                    LandscapeIdea.epoch_id == active_id, LandscapeIdea.idea_key == key
+                )
+            )
+            if idea is None:
+                continue
+            current = await opportunities.current_passed_deep(
+                db, active_id, {idea.id: idea.version_hash}
+            )
+            record = current.get(idea.id) or compared
+            found.append((
+                {"judgment_id": str(judgment.id), "opportunity_id": str(judgment.opportunity_id),
+                 "idea_id": str(idea.id)},
+                idea.id,
+                {"expert": {"gating": judgment.gates or {}, "scores": judgment.scores or {}},
+                 "active": {"gating": record.gating or {},
+                            "scores": record.provisional_scores or {}}},
+            ))
+        await db.commit()
+    return [
+        _item("expert_deep", "expert",
+              {**ref, "user": await _deep_dossier(db_factory, idea_id, active_id)}, expected)
+        for ref, idea_id, expected in found
+    ]
+
+
 async def _carried_items(db: AsyncSession, version: int | None) -> list[dict]:
     """The bake-off's S2-S4 items of ``version``, which every later version keeps."""
     if version is None:
@@ -454,7 +515,8 @@ async def freeze_regression_set(db_factory, *, reason: str) -> int:
 
     It holds the previous version's bake-off items; from the active epoch, if any, its S6/S9
     items, comparison pairs and similarity pairs with their stored outputs; the positive
-    controls; the rescued items; and the submitted expert judgments. ``reason`` is recorded as
+    controls; the rescued items; and the submitted expert judgments, S9-based (``expert``) and
+    S6-based (``expert_deep``, ``_expert_deep_items``). ``reason`` is recorded as
     the version's notes. The version and its items are written in one transaction; the only
     other writes are evidence-cache rows the S6 dossiers' record lookups add.
     """
@@ -469,6 +531,7 @@ async def freeze_regression_set(db_factory, *, reason: str) -> int:
             items += await _similarity_items(db, active_id)
         items += await _expert_items(db, active_id)
         await db.commit()
+    items += await _expert_deep_items(db_factory, active_id)
     if active_id is not None:
         items += await _opportunity_items(db_factory, active_id)
     items += await _rescue_items(db_factory)
@@ -498,7 +561,8 @@ def kinds_to_check(changed: list[str] | None, *, first_epoch: bool) -> list[str]
     """The item kinds a candidate is checked on: those reading a stage in ``changed`` (every
     stage when None), and only S2-S4 for a first epoch (D65). With ``final_enabled`` off no
     kind that reads only S9 (``final``, ``expert``) is checked: S9 makes no call there
-    (``s9_switch``)."""
+    (``s9_switch``). ``expert_deep`` reads S6, so it is checked whenever ``deep`` is, with S9
+    on or off (never for a first epoch)."""
     stages = set(changed) if changed is not None else {s for v in KIND_STAGES.values() for s in v}
     if not final_enabled():
         stages.discard("final")
@@ -705,6 +769,59 @@ async def _check_expert(items, *, inputs, db_factory, docs) -> dict:
             "cost_usd": str(total_cost(answers.values()))}
 
 
+def _is_score(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _gates_agree(expert: dict, got: dict) -> bool:
+    """Every gate both name has the same call; no shared gate is not agreement."""
+    shared = expert.keys() & got.keys()
+    return bool(shared) and all(expert[key] == got[key] for key in shared)
+
+
+def _scores_agree(expert: dict, got: dict) -> bool:
+    """Every dimension both name is within ±1; no shared dimension is not agreement."""
+    shared = expert.keys() & got.keys()
+    return bool(shared) and all(
+        _is_score(expert[key]) and _is_score(got[key]) and abs(expert[key] - got[key]) <= 1
+        for key in shared
+    )
+
+
+def _calls(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+async def _check_expert_deep(items, *, inputs, db_factory, docs) -> dict:
+    """The candidate's S6 final round, asked as ``_check_deep`` asks it, against the experts'
+    gates and scores (design 2026-12-03 C3): it passes when it agrees with the experts on gates
+    and on scores (±1) at least as often as the active epoch's stored S6 calls."""
+    model, system = inputs.model("deep"), inputs.system("deep")
+    requests = {}
+    for item in items:
+        request = stage_request(
+            "deep", item.item_ref["user"], model=model, system=system, rubric=inputs.rubric
+        )
+        request["messages"] = deep._with_final_text(request["messages"])
+        requests[str(item.id)] = request
+    answers = await _ask_stage("deep", requests, inputs=inputs, db_factory=db_factory)
+    candidate_gates = active_gates = candidate_scores = active_scores = 0
+    for item in items:
+        expert = _calls(item.expected.get("expert"))
+        active = _calls(item.expected.get("active"))
+        parsed = _calls(answers[str(item.id)].parsed)
+        expert_gates, expert_scores = _calls(expert.get("gating")), _calls(expert.get("scores"))
+        candidate_gates += _gates_agree(expert_gates, _calls(parsed.get("gating")))
+        candidate_scores += _scores_agree(expert_scores, _calls(parsed.get("scores")))
+        active_gates += _gates_agree(expert_gates, _calls(active.get("gating")))
+        active_scores += _scores_agree(expert_scores, _calls(active.get("scores")))
+    checks = {"gates": candidate_gates >= active_gates, "scores": candidate_scores >= active_scores}
+    return {"items": len(items), "candidate_gates": candidate_gates, "active_gates": active_gates,
+            "candidate_scores": candidate_scores, "active_scores": active_scores,
+            "checks": checks, "passed": all(checks.values()),
+            "cost_usd": str(total_cost(answers.values()))}
+
+
 _CHECKS: dict[str, Callable[..., Awaitable[dict]]] = {
     "screen": _check_screen,
     "extract": _check_extract,
@@ -714,6 +831,7 @@ _CHECKS: dict[str, Callable[..., Awaitable[dict]]] = {
     "similarity": _check_similarity,
     "final": _check_final,
     "expert": _check_expert,
+    "expert_deep": _check_expert_deep,
 }
 
 
@@ -741,10 +859,12 @@ async def run_regression(db_factory, epoch_id: uuid.UUID) -> bool:
     stage against its threshold: S2-S4 the §10.1 ones (S3's relative to the reference model
     asked the same items again, ``_check_extract``, D74); S6 gates and scores ±1 ≥ 90%; S7 and
     the S5 tie-break the winner ≥ 80%; S8 the verdict ≥ 85%; S9 the recommendation ≥ 80%,
-    gates and scores ±1 ≥ 90%; expert items at least as often as the active epoch. A touched
+    gates and scores ±1 ≥ 90%; expert items agreeing with the experts at least as often as
+    the active epoch (``expert``: S9's recommendation; ``expert_deep``: S6's gates, and its
+    scores ±1, each counted on its own). A touched
     kind the version holds no items of fails its stage (``{"items": 0, "checks": {"items":
-    False}, "passed": False}``), except an ``EMPTY_ALLOWED_KINDS`` one (expert, pair,
-    similarity), which is skipped; but a run that touches kinds and checks none of them fails
+    False}, "passed": False}``), except an ``EMPTY_ALLOWED_KINDS`` one (expert, expert_deep,
+    pair, similarity), which is skipped; but a run that touches kinds and checks none of them fails
     (a change of S7 or S8 alone against a set with no pairs is held, never passed unchecked).
     A change that touches no kind (S8 labels alone, which are never scored) passes.
 

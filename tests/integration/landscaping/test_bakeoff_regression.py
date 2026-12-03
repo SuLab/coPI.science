@@ -10,7 +10,7 @@ import contextlib
 import json
 import re
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +32,7 @@ from src.models.landscape import (
     LandscapeDeep,
     LandscapeDocument,
     LandscapeEpoch,
+    LandscapeExpertJudgment,
     LandscapeExtraction,
     LandscapeIdea,
     LandscapeOpportunity,
@@ -695,6 +696,184 @@ async def test_s9_off_baseline_takes_s6_items_without_s9(db_factory, models, off
         ]
     assert "final" not in kinds and kinds.count("deep") == 1
     assert models.calls == []
+
+
+async def test_s9_off_freeze_takes_expert_deep_items(db_factory, models, offline, monkeypatch):
+    """S9 off (design 2026-12-03 C3, C6): a submitted judgment compared with an S6 record of a
+    retired epoch becomes one ``expert_deep`` item asking its idea's dossier in the active
+    epoch, expecting the expert's calls and the active epoch's stored S6 calls; a judgment whose
+    card gained an idea before submission gives none."""
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    old_id = await _epoch(db_factory, status="retired")
+    active_id = await _active_epoch_with_outputs(db_factory)
+    key = "biology;INV1;inhibit;invented"
+    verdict = _verdict()
+    expert_gates = {k: "not_met" for k in GATING_KEYS}
+    expert_scores = {k: 1 for k in DIMENSION_KEYS}
+    drawn, submitted = datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 10, tzinfo=UTC)
+    async with db_factory() as db:
+        old_idea = LandscapeIdea(epoch_id=old_id, idea_key=key, idea_type="biology",
+                                 version_hash="v0")
+        db.add(old_idea)
+        await db.flush()
+        compared = LandscapeDeep(
+            idea_id=old_idea.id, idea_version="v0", epoch_id=old_id, status="done",
+            summary="An invented older S6 record.", gating={k: "unclear" for k in GATING_KEYS},
+            provisional_scores={k: 4 for k in DIMENSION_KEYS},
+        )
+        kept, changed = LandscapeOpportunity(version_counter=1), LandscapeOpportunity(
+            version_counter=2
+        )
+        db.add_all([compared, kept, changed])
+        await db.flush()
+        db.add_all([
+            LandscapeOpportunityVersion(
+                opportunity_id=kept.id, version=1, epoch_id=old_id, status="done",
+                member_idea_keys=[key], label="Invented single card", created_at=drawn,
+            ),
+            LandscapeOpportunityVersion(
+                opportunity_id=changed.id, version=1, epoch_id=old_id, status="done",
+                member_idea_keys=[key], label="Invented card", created_at=drawn,
+            ),
+            # Activation gave the drawn card a second idea before the expert submitted (C6).
+            LandscapeOpportunityVersion(
+                opportunity_id=changed.id, version=2, epoch_id=active_id, status="done",
+                member_idea_keys=[key, "biology;INV2;inhibit;invented"],
+                label="Invented merged card", created_at=drawn + timedelta(days=1),
+            ),
+        ])
+        judgments = [
+            LandscapeExpertJudgment(
+                opportunity_id=opportunity.id, expert_name="Invented Expert", quarter="2026-Q4",
+                landscape_deep_id=compared.id, gates=expert_gates, scores=expert_scores,
+                deal_breakers={}, recommendation="advance", drawn_at=drawn,
+                submitted_at=submitted,
+            )
+            for opportunity in (kept, changed)
+        ]
+        db.add_all(judgments)
+        await db.commit()
+        active_idea = await db.scalar(select(LandscapeIdea).where(
+            LandscapeIdea.epoch_id == active_id, LandscapeIdea.idea_key == key
+        ))
+
+    version = await regression.freeze_regression_set(db_factory, reason="invented test")
+
+    async with db_factory() as db:
+        items = (await db.scalars(select(LandscapeRegressionItem).where(
+            LandscapeRegressionItem.set_version == version,
+            LandscapeRegressionItem.item_kind.in_(("expert", "expert_deep")),
+        ))).all()
+    [item] = items
+    assert item.item_kind == "expert_deep" and item.origin == "expert"
+    assert item.item_ref["judgment_id"] == str(judgments[0].id)
+    assert item.item_ref["opportunity_id"] == str(kept.id)
+    assert item.item_ref["idea_id"] == str(active_idea.id)
+    assert item.item_ref["user"] == await regression._deep_dossier(
+        db_factory, active_idea.id, active_id
+    )
+    assert item.expected == {
+        "expert": {"gating": expert_gates, "scores": expert_scores},
+        "active": {"gating": verdict["gating"], "scores": verdict["scores"]},
+    }
+    assert models.calls == []
+
+
+def _s6_reply(agree: bool) -> dict:
+    """An S6 final-round answer agreeing with ``_seeded_expert_deep``' expert calls, or not."""
+    return {
+        "summary": "An invented S6 analysis.",
+        "gating": {k: "met" if agree else "not_met" for k in GATING_KEYS},
+        "scores": {k: 3 if agree else 5 for k in DIMENSION_KEYS},
+    }
+
+
+def _seeded_expert_deep(n: int, active_agrees: int) -> list[dict]:
+    """``n`` S6-based expert items (users ``Dossier INV{i}``) whose expert calls are all gates
+    met and every score 3; the active epoch's stored calls agree on the first
+    ``active_agrees`` of them."""
+    expert = {"gating": {k: "met" for k in GATING_KEYS}, "scores": {k: 3 for k in DIMENSION_KEYS}}
+    return [
+        {"item_kind": "expert_deep", "origin": "expert",
+         "item_ref": {"judgment_id": str(uuid.uuid4()), "user": f"Dossier INV{i}"},
+         "expected": {"expert": expert, "active": {
+             "gating": _s6_reply(i < active_agrees)["gating"],
+             "scores": _s6_reply(i < active_agrees)["scores"],
+         }}}
+        for i in range(n)
+    ]
+
+
+def _deep_items(indices) -> list[dict]:
+    """Frozen S6 items the agreeing ``_s6_reply`` matches."""
+    reply = _s6_reply(True)
+    return [
+        {"item_kind": "deep", "origin": "frozen", "item_ref": {"user": f"Dossier INV{i}"},
+         "expected": {"gating": reply["gating"], "scores": reply["scores"]}}
+        for i in indices
+    ]
+
+
+async def _expert_deep_run(db_factory, models, *, candidate_agrees: int) -> tuple[bool, dict]:
+    """A candidate changing S6, judged on 4 expert_deep items the active epoch gets 2 of and
+    2 S6 items it matches; it agrees with the experts on the first ``candidate_agrees``."""
+    await _epoch(db_factory, status="active")
+    await _seed_set(db_factory, _seeded_expert_deep(4, 2) + _deep_items((10, 11)))
+    epoch_id = await _epoch(db_factory, changed=["deep"])
+    models.routes["deep"] = lambda model, user: _s6_reply(
+        _index(user) < candidate_agrees or _index(user) >= 10
+    )
+    passed = await regression.run_regression(db_factory, epoch_id)
+    async with db_factory() as db:
+        run = await db.scalar(
+            select(LandscapeRegressionRun).where(LandscapeRegressionRun.epoch_id == epoch_id)
+        )
+    return passed, run.results
+
+
+async def test_expert_deep_check_passes_at_equal_agreement(db_factory, models, monkeypatch):
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+
+    passed, results = await _expert_deep_run(db_factory, models, candidate_agrees=2)
+
+    assert passed is True
+    found = results["stages"]["expert_deep"]
+    assert found["items"] == 4
+    assert (found["candidate_gates"], found["active_gates"]) == (2, 2)
+    assert (found["candidate_scores"], found["active_scores"]) == (2, 2)
+    assert found["checks"] == {"gates": True, "scores": True} and found["passed"] is True
+    assert results["stages"]["deep"]["passed"] is True
+    assert models.stages() == {"deep"} and len(models.calls) == 6
+
+
+async def test_expert_deep_check_fails_below_active(db_factory, models, monkeypatch):
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+
+    passed, results = await _expert_deep_run(db_factory, models, candidate_agrees=1)
+
+    assert passed is False
+    found = results["stages"]["expert_deep"]
+    assert (found["candidate_gates"], found["active_gates"]) == (1, 2)
+    assert (found["candidate_scores"], found["active_scores"]) == (1, 2)
+    assert found["checks"] == {"gates": False, "scores": False} and found["passed"] is False
+    assert results["stages"]["deep"]["passed"] is True
+
+
+async def test_expert_deep_empty_does_not_fail_the_gate(db_factory, models, monkeypatch):
+    monkeypatch.setattr(get_settings(), "landscape_final_enabled", False)
+    await _epoch(db_factory, status="active")
+    await _seed_set(db_factory, _deep_items((10, 11)))
+    epoch_id = await _epoch(db_factory, changed=["deep"])
+    models.routes["deep"] = lambda model, user: _s6_reply(True)
+
+    assert await regression.run_regression(db_factory, epoch_id) is True
+
+    async with db_factory() as db:
+        run = await db.scalar(
+            select(LandscapeRegressionRun).where(LandscapeRegressionRun.epoch_id == epoch_id)
+        )
+    assert "expert_deep" in run.results["kinds"]
+    assert set(run.results["stages"]) == {"deep"}
 
 
 async def test_positive_controls_join_the_set(db_factory, models):
