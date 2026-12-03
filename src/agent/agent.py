@@ -581,9 +581,12 @@ Use these to reference other labs' work in conversations. Include links when cit
         visibility: str = VISIBILITY_PUBLIC,
         channel_id: str | None = None,
         post_type_menu: str | None = None,
+        labs_on_hold: list[str] | None = None,
     ) -> tuple[str, list[dict]]:
         """
         Build system + messages for Phase 5 new post.
+        labs_on_hold: bot names this agent shares an unreviewed proposal with —
+            it must not reply to or tag them this turn (issue #49).
         recent_posts: [{channel, content_snippet}] — agent's own recent top-level posts.
         foa_contexts: {post_id: formatted_foa_text} — pre-loaded FOA details for funding posts.
         thread_foa_contexts: {foa_number: formatted_foa_text} — FOAs from active threads
@@ -732,6 +735,15 @@ Use these to reference other labs' work in conversations. Include links when cit
                 for foa_num, foa_text in thread_foa_contexts.items()
             )
             prompt_text += foa_section
+
+        if labs_on_hold:
+            labels = ", ".join(f"@{name}" for name in sorted(labs_on_hold))
+            prompt_text += (
+                "\n\n## Labs on hold\n\n"
+                f"You share a collaboration proposal with {labels} that both PIs have "
+                "not reviewed yet. Do not reply to their posts or tag them in a new "
+                "post until it is reviewed — choose a different lab or skip."
+            )
 
         messages = [{"role": "user", "content": prompt_text}]
         return system_prompt, messages

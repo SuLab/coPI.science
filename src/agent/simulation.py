@@ -1413,6 +1413,63 @@ class SimulationEngine:
             or self._channel_visibility.get(entry.channel) == VISIBILITY_COLLAB_PRIVATE
         )
 
+    def _pair_gated(self, agent_id: str, other_id: str | None) -> bool:
+        """Whether two agents are on hold with each other (issue #49).
+
+        True while either agent holds an unreviewed non-funding proposal with
+        the other, so the pair starts no new engagement until both PIs have
+        reviewed every proposal between them. Reads ``pending_proposals``, which
+        the DB review sync keeps current, so the hold lifts on its own.
+
+        An agent in ``UNBLOCK_EXEMPT_AGENTS`` has no human reviewer: its own
+        unreviewed entries are ignored and only the partner's review counts,
+        otherwise every pair involving it would stay held forever.
+
+        Exemptions (a PI's request, funding, collab_private) are applied at the
+        call sites, not here.
+        """
+        if not other_id or other_id == agent_id:
+            return False
+        for a, b in ((agent_id, other_id), (other_id, agent_id)):
+            if a in UNBLOCK_EXEMPT_AGENTS:
+                continue
+            holder = self.agents.get(a)
+            if holder and any(
+                p.other_agent_id == b and not p.reviewed
+                and not self.message_log.is_funding_thread(p.thread_id)
+                for p in holder.state.pending_proposals
+            ):
+                return True
+        return False
+
+    def _gated_partners(self, agent: Agent) -> set[str]:
+        """Every agent ``agent`` is on hold with (see ``_pair_gated``)."""
+        return {
+            other_id for other_id in self.agents
+            if self._pair_gated(agent.agent_id, other_id)
+        }
+
+    def _thread_has_human(self, thread_id: str) -> bool:
+        """Whether a human (a PI) authored the root of, or posted in, this thread.
+
+        A PI engaging in a thread exempts it from the pair hold.
+        """
+        root = self.message_log.get_entry(thread_id)
+        if root is not None and not root.is_bot:
+            return True
+        return any(not e.is_bot for e in self.message_log.get_thread_history(thread_id))
+
+    def _mentioned_agent_ids(self, text: str | None) -> set[str]:
+        """Agent ids @-mentioned in ``text`` (unknown bot names are ignored)."""
+        if not text:
+            return set()
+        ids = set()
+        for m in _DISALLOWED_TAG_STRIP_RE.finditer(text):
+            target = self._bot_name_to_id.get(m.group(1).lower())
+            if target:
+                ids.add(target)
+        return ids
+
     def _seed_scan_skip_marker(self, agent: Agent) -> None:
         """At a state rebuild, treat an already-blocked agent as skipping since 0.
 
@@ -1640,6 +1697,8 @@ class SimulationEngine:
                 continue
             # Determine the other agent
             other_id = self._infer_agent_id(entry.sender_name) or entry.sender_agent_id
+            if self._phase3_pair_held(agent, thread_id, other_id, is_funding, "tagged"):
+                continue
             if other_id and other_id != agent.agent_id:
                 # Extract FOA number from root post for funding threads
                 foa_num = None
@@ -1688,6 +1747,8 @@ class SimulationEngine:
             if allowed and len(allowed) >= 2 and agent.agent_id not in allowed:
                 continue
             other_id = self._infer_agent_id(entry.sender_name) or entry.sender_agent_id
+            if self._phase3_pair_held(agent, thread_id, other_id, is_funding, "reply"):
+                continue
             if other_id and other_id != agent.agent_id:
                 # Extract FOA number from root post for funding threads
                 foa_num = None
@@ -1709,6 +1770,26 @@ class SimulationEngine:
                     "[%s] Phase 3: Activated thread %s (reply from %s)",
                     agent.agent_id, thread_id, other_id,
                 )
+
+    def _phase3_pair_held(
+        self, agent: Agent, thread_id: str, other_id: str | None,
+        is_funding: bool, kind: str,
+    ) -> bool:
+        """Whether Phase 3 must not activate this thread under the pair hold.
+
+        Defense in depth: the hold is symmetric, so the partner's own Phase 5
+        should not have tagged or replied in the first place. Funding threads
+        and threads a PI posted in are exempt.
+        """
+        if is_funding or not self._pair_gated(agent.agent_id, other_id):
+            return False
+        if self._thread_has_human(thread_id):
+            return False
+        logger.info(
+            "[%s] Phase 3: Skipping %s thread %s — unreviewed proposal with %s",
+            agent.agent_id, kind, thread_id, other_id,
+        )
+        return True
 
     # ------------------------------------------------------------------
     # Phase 4: Reply to Active Threads (parallel)
@@ -2976,6 +3057,9 @@ class SimulationEngine:
             logger.debug("[%s] Phase 5: Skipped (random)", agent.agent_id)
             return
 
+        # Pair hold (issue #49): partners sharing an unreviewed proposal.
+        gated_partners = self._gated_partners(agent)
+
         # Filter out interesting posts that are already active threads (replied in Phase 4)
         # or that already have a thread with another agent (2-party limit)
         available_posts = []
@@ -3010,6 +3094,16 @@ class SimulationEngine:
             if (
                 blocked_for_regular and not is_funding and not is_private
                 and not post.pi_priority
+            ):
+                continue
+
+            # Pair hold — same bypass set. The post stays banked in
+            # interesting_posts, so it is offered again once both PIs review.
+            if (
+                gated_partners and not is_funding and not is_private
+                and not post.pi_priority
+                and self._post_sender_id(post) in gated_partners
+                and not self._thread_has_human(post.post_id)
             ):
                 continue
 
@@ -3150,6 +3244,9 @@ class SimulationEngine:
                 funding_thread_summaries=funding_thread_summaries,
                 visibility=current_visibility,
                 channel_id=private_channel_id,
+                labs_on_hold=[
+                    self.agents[a].bot_name for a in gated_partners if a in self.agents
+                ],
             )
         finally:
             # Restore unconditionally — a raise anywhere above must not
@@ -3313,6 +3410,22 @@ class SimulationEngine:
                     logger.info(
                         "[%s] Phase 5: Blocked non-funding action while proposals pending",
                         agent.agent_id,
+                    )
+                    return
+
+            # Pair hold (issue #49): the LLM may target a held partner it was
+            # told about but not offered. Same bypass set as the filter above.
+            if gated_partners:
+                held = self._phase5_held_partners(
+                    action=action, target_post_id=target_post_id, post_type=post_type,
+                    channel=channel, message_text=message_text,
+                    tagged_agent=action_data.get("tagged_agent"),
+                    available_posts=available_posts, gated_partners=gated_partners,
+                )
+                if held:
+                    logger.info(
+                        "[%s] Phase 5: Blocked %s engaging %s — unreviewed proposal",
+                        agent.agent_id, action, ", ".join(sorted(held)),
                     )
                     return
 
@@ -3509,6 +3622,48 @@ class SimulationEngine:
 
         except Exception as exc:
             logger.error("[%s] Phase 5 failed: %s", agent.agent_id, exc)
+
+    def _post_sender_id(self, post: PostRef) -> str | None:
+        """The agent id that authored a banked post, preferring its log entry."""
+        entry = self.message_log.get_entry(post.post_id)
+        if entry is not None:
+            return entry.sender_agent_id
+        return post.sender_agent_id
+
+    def _phase5_held_partners(
+        self, *, action: str, target_post_id: str | None, post_type: str,
+        channel: str, message_text: str | None, tagged_agent: str | None,
+        available_posts: list[PostRef], gated_partners: set[str],
+    ) -> set[str]:
+        """Held partners a Phase 5 action would engage (empty = allowed).
+
+        A reply engages the target post's author; a new post engages every
+        agent it tags. Funding actions, collab_private channels, PI-priority
+        posts and threads a PI posted in are exempt.
+        """
+        if post_type == "funding_collab":
+            return set()
+        if self._channel_visibility.get(channel) == VISIBILITY_COLLAB_PRIVATE:
+            return set()
+        if action == "reply" and target_post_id:
+            if self.message_log.is_funding_thread(target_post_id):
+                return set()
+            if any(p.post_id == target_post_id and p.pi_priority for p in available_posts):
+                return set()
+            if self._thread_has_human(target_post_id):
+                return set()
+            entry = self.message_log.get_entry(target_post_id)
+            sender = entry.sender_agent_id if entry else None
+            return {sender} & gated_partners if sender else set()
+        # New top-level post: a PI asking for engagement this turn lifts the hold.
+        if any(p.pi_priority for p in available_posts):
+            return set()
+        targets = self._mentioned_agent_ids(message_text)
+        if tagged_agent:
+            # The prompt asks for an agent_id; tolerate a bot name too.
+            key = str(tagged_agent).strip().lstrip("@").lower()
+            targets.add(key if key in self.agents else self._bot_name_to_id.get(key, key))
+        return targets & gated_partners
 
     def _strip_disallowed_tags(self, message_text: str | None, agent: Agent) -> str | None:
         """Remove @BotName mentions of non-cohort agents from an outbound message.
