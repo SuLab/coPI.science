@@ -286,22 +286,139 @@ row. Never inferred from low output:
     not dormancy. Check the 7-day phase mix in `llm_call_logs` before
     concluding that a quiet window is merely gated.
 
-Step 3 — Cost. Compute the trailing 7-day median of daily input tokens from
-`llm_call_logs` and compare this window against it:
+Step 3 — Cost. Compute both the trailing 7-day and the trailing 28-day
+median of daily input tokens from `llm_call_logs`, compare this window
+against each, and use the worse of the two ratios:
   - CRITICAL above 4x the median (runaway spend)
   - WARNING above 2x, or one agent/phase is a spend outlier vs peers
+  - Report the worse ratio and say which baseline (7-day or 28-day)
+    produced it. The 28-day baseline exists because a multi-day episode
+    lifts the 7-day median while it is still running, so the ratio reads
+    normal while the tail is still being paid for: between 2026-12-05 and
+    12-07 the 7-day median of complete days rose from 2.2M to 4.7M, which
+    put that morning's 7.46M window at about 1.6x where the 28-day median
+    (2.66M) read about 2.8x. Daily totals for the previous 28 complete days
+    (the database session timezone is UTC, so `::date` and `CURRENT_DATE`
+    are UTC days):
+      docker exec copi-python-postgres-1 psql -U copi -d copi -c "
+        WITH d AS (SELECT created_at::date AS day, SUM(input_tokens) AS t
+                   FROM llm_call_logs
+                   WHERE created_at >= CURRENT_DATE - 28 AND created_at < CURRENT_DATE
+                   GROUP BY 1)
+        SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY t)
+                 FILTER (WHERE day >= CURRENT_DATE - 7) AS median_7d,
+               percentile_cont(0.5) WITHIN GROUP (ORDER BY t) AS median_28d
+        FROM d;"
   - `llm_call_logs` is a FLOOR, not the total: GrantBot writes no rows to it
     (verified 2026-09-16 — 0 grantbot rows in 7 days, and the only phases
     present are the simulation's scan/new_post/prune/thread_reply/memory),
     yet it makes roughly 30 Anthropic calls a day. So a GrantBot-side runaway
     is invisible to this step. Say that the figure excludes GrantBot rather
     than presenting it as total spend, and sanity-check GrantBot's call
-    volume from its container log.
+    volume from its container log. Retried calls: once `agent-run` runs an
+    image that has the Phase 5 no-op memo (the probe in the repeat-decline
+    guard below prints `True` or `False` rather than raising), a truncated
+    call that was retried is logged as one row carrying the summed tokens of
+    both attempts. Before that image, only the retry was logged, so earlier
+    figures undercount Phase 5 by up to about 7% on busy days. Two billed
+    cases still write no row at all: a first response with empty content,
+    and a retry that raises.
   - CRITICAL regardless of the ratio if daily input tokens exceed 15M. The
     ratio alone cannot catch sustained overspend: a step change that persists
     lifts the median above it within about four days, after which the ratio
     reads 1.0 and the alarm clears itself. For scale, the 7-day median has
-    run 2.4-4.4M/day; the 2026-09-04 spike was 34M.
+    run 2.2-4.7M/day; the 2026-09-04 spike was 34M.
+  - Never describe a spend spike as passed, decayed or falling on the
+    strength of the overnight run-rate. This audit runs at 07:00 UTC;
+    GrantBot posts funding opportunities once a day at about 08:10 UTC, and
+    those posts are what trigger agent activity. So this window always ends
+    in the overnight trough just before the next trigger, and a low run-rate
+    at its end says nothing about tomorrow. On 2026-12-05 the audit reported
+    a spike "has already decayed" from that trough; the 08:16 post then made
+    12-05 the largest day of the episode (14.19M input tokens against a 2.20M
+    7-day median). Instead, compare input tokens for 00:00-07:00 UTC today
+    with the median of the same hours over the previous 7 days:
+      docker exec copi-python-postgres-1 psql -U copi -d copi -c "
+        WITH n AS (SELECT created_at::date AS day, SUM(input_tokens) AS t
+                   FROM llm_call_logs
+                   WHERE created_at >= CURRENT_DATE - 7
+                     AND EXTRACT(HOUR FROM created_at) < 7
+                   GROUP BY 1)
+        SELECT (SELECT t FROM n WHERE day = CURRENT_DATE) AS today_00_07,
+               (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY t)
+                FROM n WHERE day < CURRENT_DATE)          AS median_prev_7_nights;"
+    If today's figure is above 2x that median AND above 0.5M, report that
+    the episode is still running. The 0.5M floor is there because quiet
+    nights range from about 0.04M to 0.31M, so the ratio alone false-alarms.
+    (On the morning of 2026-12-05 these hours held 1.31M, against 0.22M the
+    morning before and a 7-night median of about 0.10M.)
+  - When spend is elevated, attribute it to specific posts, never to "a
+    batch". On 2026-12-04 to 12-06 the audit blamed "a batch of 3 funding
+    posts"; one post (and its sibling the next day) caused the spike, and the
+    other two drew 0 and 7 replies. Group `new_post` calls by the post ids
+    offered in the prompt and by outcome, and name the post or posts that
+    account for the excess, with their call counts and input tokens. This
+    and the repeat-decline query below contain double quotes, so feed them
+    on stdin rather than inside `-c "..."`:
+      docker exec -i copi-python-postgres-1 psql -U copi -d copi <<'SQL'
+      SELECT pid, COUNT(*) AS calls, COUNT(DISTINCT agent_id) AS agents,
+             SUM(input_tokens) AS input_tokens,
+             COUNT(*) FILTER (WHERE response_text ~ '"action"\s*:\s*"skip"') AS skips
+      FROM (SELECT agent_id, input_tokens, response_text,
+                   (regexp_matches(messages_json::text, 'Post ID: ([0-9.]+)', 'g'))[1] AS pid
+            FROM llm_call_logs
+            WHERE phase = 'new_post' AND created_at > NOW() - INTERVAL '24 hours') x
+      GROUP BY pid ORDER BY input_tokens DESC LIMIT 10;
+      SQL
+    Outcomes are `"action": "skip" | "reply" | "new_post"` in
+    `response_text`; add a FILTER column per outcome as needed. Trap: a call
+    that offered several posts is counted under each of them, so the
+    per-post token figures overlap and must NOT be summed.
+  - Repeat-decline guard. The dominant cost of the 2026-12-04 to 12-06
+    episode was Phase 5 (`phase = 'new_post'`) calls that re-sent a prompt
+    byte-identical to one the same agent had already answered
+    `{"action": "skip"}`. A per-agent no-op memo (setting
+    `phase5_noop_memo_enabled`, default true) now suppresses those; this
+    check detects it being switched off or regressing. First establish
+    whether the memo is deployed and on:
+      docker exec agent-run python -c "from src.config import get_settings; print(get_settings().phase5_noop_memo_enabled)"
+    If it prints `True`, run the query below. If it raises AttributeError,
+    the running image predates the fix: report one line saying the
+    repeat-decline guard is inactive because the memo is not deployed, and
+    do not let it set the status. If it prints `False`, the memo has been
+    switched off (`PHASE5_NOOP_MEMO_ENABLED=false`): that is a WARNING by
+    itself, because repeat-decline spend is unprotected; say so and skip the
+    query.
+    A restart clears the memo, so repeats that straddle a restart are
+    expected. Bound the query by the container's start time, read at run
+    time with
+      docker inspect -f '{{.State.StartedAt}}' agent-run
+    and pasted in place of `<STARTED_AT>`. Never hard-code a date.
+      docker exec -i copi-python-postgres-1 psql -U copi -d copi <<'SQL'
+      WITH p AS (
+        SELECT agent_id, created_at, md5(system_prompt) AS hs, md5(messages_json::text) AS hm,
+               response_text ~ '"action"\s*:\s*"skip"' AS skipped
+        FROM llm_call_logs
+        WHERE phase = 'new_post' AND created_at > '<STARTED_AT>'
+          AND created_at > NOW() - INTERVAL '14 days'
+          AND messages_json::text LIKE
+              '%You have unreviewed proposals, so you can only take funding-related actions%')
+      SELECT COUNT(*) FROM p a
+      WHERE a.created_at > NOW() - INTERVAL '24 hours'
+        AND EXISTS (SELECT 1 FROM p b
+                    WHERE b.agent_id = a.agent_id AND b.created_at < a.created_at
+                      AND b.skipped AND b.hs = a.hs AND b.hm = a.hm);
+      SQL
+    Expected 0. WARNING above 5: the memo is off or has regressed. Before
+    the fix this count ran 27 to 88 a day (2026-12-02 to 12-07). Traps:
+    the LIKE restricts the check to the blocked-agent ("funding only")
+    prompt on purpose, because unblocked, uncapped agents are deliberately
+    never memoised and do repeat; and turns where the agent's PI has a
+    pending request, or a PI-tagged or private-channel post is on offer,
+    are also deliberately exempt. A blocked agent that made a
+    funding-collaboration post that day (its cap state changes) and a prompt
+    evicted from the 16-entry memo can each repeat once as well. So a small
+    non-zero count is not by itself a fault.
   Normal spend on a quiet day is OK. Low output is never a cost finding. The
   no-op share is structurally high and must never be escalated on: grouped by
   phase, `COUNT(*) FILTER (WHERE output_tokens <= 40)` has run ~0% for prune
@@ -363,7 +480,11 @@ Compose a plain-text email body with these sections:
   7. Wasteful-call candidates — agents/phases that look expensive relative
      to output. Informational only: this section never sets the status, and
      a high no-op share is the normal resting state of this system. Only the
-     Step 3 comparison against the 7-day median can raise a cost alarm.
+     Step 3 checks can raise a cost alarm: the 7-day and 28-day median
+     comparisons, the 15M absolute line, the outlier-vs-peers warning, and
+     the repeat-decline guard. The overnight comparison in Step 3 changes
+     how a spike is described (still running, not passed); it does not set
+     the status.
   8. Uncommitted changes — if the working tree has uncommitted changes
      (beyond the usual logs/data/profiles noise), state that they exist
      with a note to consider committing them. If the tree is clean, say so
