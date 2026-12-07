@@ -3201,7 +3201,12 @@ class SimulationEngine:
                     system_prompt=system_prompt,
                     messages=messages,
                     model=settings.llm_agent_model_opus,
-                    max_tokens=1000,
+                    # 2000, not 1000: funding replies average about 1,000
+                    # output tokens, and a response cut off at the cap is
+                    # re-sent whole at 2x by generate_agent_response, billing
+                    # the ~40K-token prompt twice. No Phase 5 response in the
+                    # 2026-12 logs exceeded 2,000 tokens.
+                    max_tokens=2000,
                     log_meta={"agent_id": agent.agent_id, "phase": "new_post"},
                 )
             if not response or not response.strip():
