@@ -54,9 +54,19 @@ class _Message:
     usage: _Usage = field(default_factory=_Usage)
 
 
-def text_response(text: str, *, stop_reason: str = "end_turn") -> _Message:
+def text_response(
+    text: str,
+    *,
+    stop_reason: str = "end_turn",
+    input_tokens: int = 10,
+    output_tokens: int = 20,
+) -> _Message:
     """A plain-text assistant message (the common case)."""
-    return _Message(content=[_TextBlock(text=text)], stop_reason=stop_reason)
+    return _Message(
+        content=[_TextBlock(text=text)],
+        stop_reason=stop_reason,
+        usage=_Usage(input_tokens=input_tokens, output_tokens=output_tokens),
+    )
 
 
 def tool_use_response(

@@ -203,6 +203,8 @@ async def generate_agent_response(
             messages=messages,
         )
         latency_ms = (time.monotonic() - t0) * 1000
+        total_input_tokens = message.usage.input_tokens
+        total_output_tokens = message.usage.output_tokens
         if not message.content:
             agent_id = (log_meta or {}).get("agent_id", "?")
             phase = (log_meta or {}).get("phase", "?")
@@ -249,7 +251,11 @@ async def generate_agent_response(
             latency_ms += retry_latency
             if retry_msg.content:
                 response_text = retry_msg.content[0].text
-            message = retry_msg  # use retry stats for logging
+            # Both attempts were billed; the log row sums them. The stop_reason
+            # check below needs the retry, so `message` becomes the retry.
+            total_input_tokens += retry_msg.usage.input_tokens
+            total_output_tokens += retry_msg.usage.output_tokens
+            message = retry_msg
 
             if message.stop_reason == "max_tokens":
                 # The retry doubled max_tokens and STILL truncated. The
@@ -277,8 +283,8 @@ async def generate_agent_response(
                 "messages": messages,
                 "response_text": response_text,
                 "model": model,
-                "input_tokens": message.usage.input_tokens,
-                "output_tokens": message.usage.output_tokens,
+                "input_tokens": total_input_tokens,
+                "output_tokens": total_output_tokens,
                 "latency_ms": latency_ms,
                 "completed_at": datetime.now(timezone.utc),
                 **log_meta,
