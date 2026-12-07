@@ -381,6 +381,11 @@ class Settings(BaseSettings):
     daily_post_cap: int = 5                 # max new top-level posts per agent per day
     phase5_spontaneous_interval: float = 20.0  # minutes before allowing a spontaneous Phase 5 post
     phase5_spontaneous_interval_max_multiplier: int = 5  # cap for skip-backoff stretch
+    # An agent that cannot make a regular post this turn (blocked to funding
+    # actions, or at its daily cap) is not sent a Phase 5 prompt byte-identical
+    # to one it already declined; the earlier answer is reused. False restores
+    # one model call per turn (SimulationEngine._phase5_noop_memo_key).
+    phase5_noop_memo_enabled: bool = True
     max_abstracts_other_per_thread: int = 10
     max_full_text_per_thread: int = 2
 

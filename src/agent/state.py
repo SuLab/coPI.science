@@ -117,3 +117,10 @@ class AgentState:
     consecutive_phase5_skips: int = 0
     last_phase5_action_time: float = 0.0  # last time Phase 5 was evaluated (gates the spontaneous-post timer)
     has_pi_directive: bool = False  # set when PI sends a message, cleared after Phase 5
+
+    # Phase 5 no-op memo: digest of a restricted-mode Phase 5 prompt -> the
+    # model's answer, kept only when that answer ended in a no-op (a skip, or an
+    # action the block or the daily cap rejects). An identical prompt reuses the
+    # answer instead of calling the model again. In memory only: a restart
+    # clears it. See SimulationEngine._phase5_noop_memo_key.
+    phase5_noop_memo: dict[str, str] = field(default_factory=dict)
