@@ -1,6 +1,7 @@
 """Turn-based simulation engine — coordinates all agents across all channels."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import random
@@ -292,6 +293,11 @@ _SCAN_CATCHUP_BATCH = 5
 # counterpart does come back. No decision is written and no DM is sent: a
 # parked thread is not closed, since it never reached outcome=timeout.
 PARKED_THREAD_MAX_TURNS = 20
+
+# Per-agent cap on AgentState.phase5_noop_memo. A remembered "skip" is a few
+# bytes; a remembered rejected draft is one whole Phase 5 response (up to about
+# 16 KB if it came from a truncation retry). Oldest entries are evicted first.
+PHASE5_NOOP_MEMO_MAX = 16
 
 # Prose-named lab mentions ("the Good lab", "Su Lab's") for the authorship
 # guard: a fabricated co-author named in prose instead of @-tagged must still
@@ -3165,15 +3171,44 @@ class SimulationEngine:
             logger.info("[%s] Phase 5: rate-limited, skipping this turn", agent.agent_id)
             return
 
-        agent.record_api_call()
+        # No-op memo. Looked up after the rate gate so a rate-limited turn
+        # behaves exactly as it did before the memo existed. A reused answer
+        # goes through the same parsing and checks below as a live one, so the
+        # outcome is decided by this method, never by a copy of it.
+        memo_key = self._phase5_noop_memo_key(
+            agent, system_prompt, messages, available_posts,
+            funding_only=funding_only,
+            blocked_for_regular=blocked_for_regular,
+            capped=today_posts >= settings.daily_post_cap,
+        )
+        cached_response = (
+            agent.state.phase5_noop_memo.get(memo_key) if memo_key is not None else None
+        )
+        from_memo = cached_response is not None
+
+        if not from_memo:
+            agent.record_api_call()
         try:
-            response = await generate_agent_response(
-                system_prompt=system_prompt,
-                messages=messages,
-                model=settings.llm_agent_model_opus,
-                max_tokens=1000,
-                log_meta={"agent_id": agent.agent_id, "phase": "new_post"},
-            )
+            if cached_response is not None:
+                logger.info(
+                    "[%s] Phase 5: cached: prompt unchanged since this agent last "
+                    "declined it, reusing that answer (no LLM call)",
+                    agent.agent_id,
+                )
+                response = cached_response
+            else:
+                response = await generate_agent_response(
+                    system_prompt=system_prompt,
+                    messages=messages,
+                    model=settings.llm_agent_model_opus,
+                    # 2000, not 1000: funding replies average about 1,000
+                    # output tokens, and a response cut off at the cap is
+                    # re-sent whole at 2x by generate_agent_response, billing
+                    # the ~40K-token prompt twice. No Phase 5 response in the
+                    # 2026-12 logs exceeded 2,000 tokens.
+                    max_tokens=2000,
+                    log_meta={"agent_id": agent.agent_id, "phase": "new_post"},
+                )
             if not response or not response.strip():
                 logger.warning("[%s] Phase 5: Empty response from LLM, skipping", agent.agent_id)
                 return
@@ -3202,6 +3237,7 @@ class SimulationEngine:
                     "[%s] Phase 5: Agent chose to skip (streak: %d)",
                     agent.agent_id, agent.state.consecutive_phase5_skips,
                 )
+                self._phase5_remember_noop(agent, memo_key, response, from_memo)
                 return
 
             if not message_text:
@@ -3220,8 +3256,11 @@ class SimulationEngine:
             # channel comes from the target post. This check runs BEFORE the
             # skip-backoff reset below so a refused new_post increments
             # consecutive_phase5_skips and leaves last_phase5_action_time alone,
-            # exactly like every sibling rejection further down this method,
             # instead of being counted as a real action that never happened.
+            # (The rejections AFTER the reset do not share that: the block and
+            # daily-cap rejections leave the streak at 0, and the others
+            # increment it from 0. tests/unit/test_phase5_noop_memo.py pins
+            # the cap case.)
             if action == "new_post":
                 # `_channel_visibility` is a single process-wide map holding
                 # every collab_private channel discovered for EVERY pair this
@@ -3314,6 +3353,7 @@ class SimulationEngine:
                         "[%s] Phase 5: Blocked non-funding action while proposals pending",
                         agent.agent_id,
                     )
+                    self._phase5_remember_noop(agent, memo_key, response, from_memo)
                     return
 
             # The daily cap was bypassed above because a
@@ -3342,10 +3382,13 @@ class SimulationEngine:
                         "[%s] Phase 5: daily cap %d/%d — the chosen action is not "
                         "bypass-eligible", agent.agent_id, today_posts, settings.daily_post_cap,
                     )
+                    self._phase5_remember_noop(agent, memo_key, response, from_memo)
                     return
 
-            # Retroactively add channel to the LLM log entry (unknown at call time)
-            if self._llm_log_buffer:
+            # Retroactively add channel to the LLM log entry (unknown at call time).
+            # A reused answer made no call, so the buffer's last entry is some
+            # other call's row and must not be relabelled.
+            if self._llm_log_buffer and not from_memo:
                 self._llm_log_buffer[-1]["channel"] = channel
 
             # Authorship guard — one gate for both the reply and new-post
@@ -3509,6 +3552,75 @@ class SimulationEngine:
 
         except Exception as exc:
             logger.error("[%s] Phase 5 failed: %s", agent.agent_id, exc)
+
+    def _phase5_noop_memo_key(
+        self,
+        agent: Agent,
+        system_prompt: str,
+        messages: list[dict],
+        available_posts: list[PostRef],
+        *,
+        funding_only: bool,
+        blocked_for_regular: bool,
+        capped: bool,
+    ) -> str | None:
+        """Digest of this Phase 5 prompt for the no-op memo, or None if the turn
+        must always reach the model.
+
+        The memo exists because a declined post stays banked: without it an
+        agent that cannot make a regular post is sent the same prompt on every
+        turn and answers "skip" each time (2026-11-14 to 12-06: 430
+        byte-identical repeats, 16.4M input tokens). The prompt is the model's whole
+        input, so an identical prompt is the same question; any new reply in an
+        offered thread, newly banked post, or change to the agent's profile or
+        memory changes the prompt and therefore the digest.
+
+        Only a *restricted* turn is memoised: the agent is limited to funding
+        actions (``funding_only``) or is at its daily cap (``capped``), so a
+        regular new post would be rejected anyway. An unblocked, uncapped
+        agent is never memoised: its spontaneous posts depend on being asked
+        again. A turn the agent's PI is waiting on (``has_pi_directive``, a
+        PI-priority post, or a collab_private post on offer) is never memoised
+        either.
+
+        ``blocked_for_regular`` and ``capped`` are part of the digest because
+        the post-LLM checks read them and the prompt does not always show them.
+        """
+        if not get_settings().phase5_noop_memo_enabled:
+            return None
+        if not (funding_only or capped):
+            return None
+        if agent.state.has_pi_directive:
+            return None
+        if any(
+            p.pi_priority
+            or self._channel_visibility.get(p.channel) == VISIBILITY_COLLAB_PRIVATE
+            for p in available_posts
+        ):
+            return None
+        payload = json.dumps(
+            [system_prompt, messages, funding_only, blocked_for_regular, capped],
+            sort_keys=True, ensure_ascii=False,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _phase5_remember_noop(
+        agent: Agent, memo_key: str | None, response: str, from_memo: bool,
+    ) -> None:
+        """Remember a live Phase 5 answer that ended in a no-op.
+
+        Called only where the model chose to skip, or chose an action the block
+        or the daily cap rejects. A draft rejected by a validator, the
+        authorship guard, the allowed-set check or a Slack refusal is not
+        remembered: those are retried, as before.
+        """
+        if memo_key is None or from_memo:
+            return
+        memo = agent.state.phase5_noop_memo
+        memo[memo_key] = response
+        while len(memo) > PHASE5_NOOP_MEMO_MAX:
+            del memo[next(iter(memo))]
 
     def _strip_disallowed_tags(self, message_text: str | None, agent: Agent) -> str | None:
         """Remove @BotName mentions of non-cohort agents from an outbound message.

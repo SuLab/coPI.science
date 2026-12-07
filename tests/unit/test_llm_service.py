@@ -34,6 +34,59 @@ async def test_generate_agent_response_retries_once_on_max_tokens(monkeypatch):
     assert fake.calls[1]["max_tokens"] == 2000  # retried at 2x the original cap
 
 
+_META = {"agent_id": "a", "phase": "new_post"}
+
+
+async def _logged_payloads(monkeypatch, responses, max_tokens=1000):
+    fake = FakeAnthropic(responses)
+    monkeypatch.setattr("src.services.llm.get_anthropic_client", lambda: fake)
+    payloads: list[dict] = []
+    monkeypatch.setattr("src.services.llm._call_log_callback", payloads.append)
+    out = await llm.generate_agent_response(
+        "sys", [{"role": "user", "content": "hi"}],
+        max_tokens=max_tokens, log_meta=_META,
+    )
+    return out, payloads
+
+
+async def test_generate_agent_response_logs_summed_tokens_of_both_attempts_after_retry(monkeypatch):
+    out, payloads = await _logged_payloads(
+        monkeypatch,
+        [
+            text_response("cut", stop_reason="max_tokens", input_tokens=1200, output_tokens=1000),
+            text_response("full answer", input_tokens=1200, output_tokens=1700),
+        ],
+    )
+    assert out == "full answer"
+    assert len(payloads) == 1
+    assert payloads[0]["input_tokens"] == 2400
+    assert payloads[0]["output_tokens"] == 2700
+
+
+async def test_generate_agent_response_logs_single_response_usage_without_retry(monkeypatch):
+    out, payloads = await _logged_payloads(
+        monkeypatch, [text_response("ok", input_tokens=900, output_tokens=40)]
+    )
+    assert out == "ok"
+    assert len(payloads) == 1
+    assert payloads[0]["input_tokens"] == 900
+    assert payloads[0]["output_tokens"] == 40
+
+
+async def test_generate_agent_response_logs_summed_tokens_when_retry_is_still_truncated(monkeypatch):
+    out, payloads = await _logged_payloads(
+        monkeypatch,
+        [
+            text_response("cut1", stop_reason="max_tokens", input_tokens=500, output_tokens=1000),
+            text_response("cut2", stop_reason="max_tokens", input_tokens=500, output_tokens=2000),
+        ],
+    )
+    assert out == "cut2"
+    assert len(payloads) == 1
+    assert payloads[0]["input_tokens"] == 1000
+    assert payloads[0]["output_tokens"] == 3000
+
+
 async def test_generate_agent_response_calls_on_retry_when_it_actually_retries(monkeypatch):
     """A retried turn is two real, billed API calls. A caller booking one call
     per turn against the sliding-window rate limiter (agent.record_api_call)
