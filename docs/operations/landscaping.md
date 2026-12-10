@@ -331,6 +331,49 @@ calls; evidence assembly and S3 normalization take four items at a time, each ou
 service at its own pace (D76). A shutdown lets a running fetch finish its slice.
 `src/landscaping/batches.py` documents the protocol.
 
+**A minimal re-run after a wording change** (design
+`docs/specs/2026-12-10-scripps-minimal-rerun-design.md`). When judging inputs changed only in
+wording, a new epoch need not redo the early stages: `override-epoch --rejudge-from <stage>`
+makes it copy the stages before `<stage>` from the epoch it was built from and re-judge the rest.
+The command cannot tell whether a change was "only wording"; that is the operator's judgement,
+and the override's reason records it. Each step is checked before the next; all commands are
+`$DC run --rm landscape-worker python scripts/scripps_admin.py …`.
+
+1. Commit, build the image from that commit (untracked files do not reach an image) and get it
+   to the host.
+2. In the env file set `LANDSCAPE_ENABLED=false` and `LANDSCAPE_REJECT_AUDIT_SIZE=0`, then
+   recreate the worker. Disabled, it validates its inputs, makes the candidate epoch and only
+   polls. The audit setting keeps the daily reject audit from re-asking the screen and triage
+   prompts (about $1.25 a day) on stages this run reuses.
+   *Check:* `wording-check` prints "on disk: … 0 line(s)" and 0 lines for the candidate; the
+   old active epoch is listed with its lines, which is expected until it is retired.
+3. Disable every enabled source (`disable-source <name> --reason …`, once each), so no new
+   document is fetched and judged during the run.
+   *Check:* `SELECT source FROM landscape_sources WHERE enabled` returns no row.
+4. Apply any record correction that the copy should carry, in the active epoch: for a wrong
+   disease match, `unmatch-disease --idea <uuid> --reason …`. Ideas of the same disease,
+   direction and nested targets then fold at the next cut.
+5. `override-epoch --epoch <candidate> --rejudge-from cut --reason …` (`--actor-orcid` only on a
+   stack that has accounts).
+   *Check:* it prints "re-judges from cut; copied: screen, extract, triage".
+6. Set `LANDSCAPE_ENABLED=true` and recreate the worker. It copies the earlier stages, takes a
+   cut, runs S6 on the kept ideas, then S7 and S8. It does not activate that day: activation
+   needs a cut taken after the epoch's drain is marked, and one cut is due per UTC day. Leave
+   the worker up past the next 00:00 UTC; the second cut keeps the same ideas and reuses their
+   S6. With `LANDSCAPE_WORDING_GUARD` on, the old epoch gets no new model work meanwhile.
+7. After activation, check, then stop the worker:
+
+       SELECT stage, count(*), round(sum(cost_usd)::numeric, 2)
+       FROM landscape_llm_calls WHERE created_at > '<time of step 6>' GROUP BY 1 ORDER BY 3 DESC;
+
+   Only `deep`, `deep_extract`, `rerank`, `similarity` and `label` may appear (the `rerank`
+   calls include the cut's tie-break): no `screen`, `extract`, `triage` or `audit`.
+   `wording-check` must exit 0, and the pages must show the new epoch.
+
+*Rollback.* Until step 6 activates, the old epoch is still the one the pages show: stopping
+the worker leaves the site as it was. Re-enable the sources and restore the audit size when
+the stack goes back to continuous running.
+
 **The kill switch.** Set `LANDSCAPE_ENABLED=false` in `.env`, then recreate:
 
     $DC --profile landscape up -d --force-recreate landscape-worker

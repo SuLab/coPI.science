@@ -3,6 +3,8 @@
     python scripts/scripps_admin.py grant --orcid <iD> --role <role> --name <name>
     python scripts/scripps_admin.py start-backfill
     python scripts/scripps_admin.py override-epoch --epoch <uuid> --actor-orcid <iD> --reason <text>
+    python scripts/scripps_admin.py override-epoch --epoch <uuid> --rejudge-from <stage> --reason <text>
+    python scripts/scripps_admin.py unmatch-disease --idea <uuid> --reason <text>
     python scripts/scripps_admin.py disable-source <name> --reason <text>
     python scripts/scripps_admin.py batch-probe
     python scripts/scripps_admin.py wording-check
@@ -10,7 +12,8 @@
 Run inside a one-off container of the stack's app image, so the stack's database and keys are
 used; the website's login is ORCID only, so these stand in for the admin controls. Each command
 commits its own change and exits 0; a refused one (bad ORCID iD, role, name, reason, an
-unknown or non-admin actor, an unknown source, a backfill the route would refuse, an epoch that is not held or a candidate)
+unknown or non-admin actor, an unknown source, a backfill the route would refuse, an epoch that is not held or a candidate,
+a stage an epoch cannot re-judge from, an idea whose disease cannot be unmatched)
 writes nothing, prints its message on stderr and exits 2. ``wording-check`` writes nothing and
 exits 1 when it finds a funder's name or a money amount.
 
@@ -18,7 +21,19 @@ Commands:
   grant           create or update an allowed account by ORCID iD; <role> is admin, manager
                   or reviewer
   start-backfill  move ``landscape_phase`` from ``pilot`` to ``backfill`` with the route's checks
-  override-epoch  record an admin's override of a held epoch (``epochs.override``)
+  override-epoch  record an admin's override of a held epoch (``epochs.override``). With
+                  ``--rejudge-from <stage>`` the epoch also re-judges only from that stage on
+                  and copies the earlier stages from the epoch it was built from
+                  (``epochs.override_from``); the record says which stages were copied and
+                  that they were judged under the earlier epoch's prompts. The command does
+                  not check that those prompts changed only in wording: that is the
+                  operator's judgement. ``--actor-orcid`` is optional with it (this stack has
+                  no accounts); the record is then the reason and the time
+  unmatch-disease remove one idea's wrong disease match (``ideas.unmatch_disease``): the idea
+                  goes back to its extracted disease name, unmatched, keeps its old key as
+                  an alias, has its database evidence assembled again, and carries the
+                  reason, the day and the removed match. Ideas of the same disease, direction
+                  and nested targets then fold at the next cut
   disable-source  set a ``landscape_sources`` row's ``enabled`` to false
   batch-probe     whether the key's account accepts Message Batches: prints ``api <batch id>``
                   (the one-request batch is cancelled) or ``sync <error>``
@@ -34,14 +49,15 @@ import argparse
 import asyncio
 import sys
 import uuid
+from datetime import UTC, datetime
 
 import anthropic
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.landscaping import epochs, intake
+from src.landscaping import epochs, ideas, intake
 from src.models import User
-from src.models.landscape import LandscapeSource
+from src.models.landscape import LandscapeIdea, LandscapeSource
 from src.models.user import USER_ROLE_ADMIN, USER_ROLE_MANAGER, USER_ROLE_REVIEWER
 from src.routers.landscape import begin_backfill
 from src.services.pi_onboarding import validate_orcid
@@ -110,20 +126,60 @@ async def start_backfill(db: AsyncSession) -> None:
 
 
 async def override_epoch(
-    db: AsyncSession, *, epoch_id: uuid.UUID, actor_orcid: str, reason: str
+    db: AsyncSession, *, epoch_id: uuid.UUID, actor_orcid: str | None, reason: str,
+    rejudge_from: str | None = None,
 ) -> None:
     """Override the held (or not yet regressed) epoch ``epoch_id`` as the account with
     ``actor_orcid``, through ``epochs.override``, which commits. The actor must be an admin, as
-    for the route this stands in for. Raises ValueError for a blank reason, an invalid,
-    unknown or non-admin actor iD, or an epoch ``epochs.override`` refuses."""
+    for the route this stands in for.
+
+    With ``rejudge_from`` the override goes through ``epochs.override_from`` instead: the epoch
+    re-judges only from that stage on and copies the earlier ones from the epoch it was built
+    from, and the line ``epoch <id> re-judges from <stage>; copied: <stages>`` is printed for
+    the run log. ``actor_orcid`` may then be None (a stack with no accounts): the record is
+    the reason and the time.
+
+    Raises ValueError for a blank reason, a missing actor without ``rejudge_from``, an invalid,
+    unknown or non-admin actor iD, or an epoch or stage the ``epochs`` function refuses."""
     reason = _required(reason, "A reason")
-    canonical = validate_orcid(actor_orcid)
-    actor = await db.scalar(select(User).where(User.orcid == canonical))
-    if actor is None:
-        raise ValueError(f"no account has the ORCID iD {canonical}")
-    if actor.user_role != USER_ROLE_ADMIN:
-        raise ValueError(f"{canonical} is {actor.user_role}; only an admin overrides an epoch")
-    await epochs.override(db, epoch_id, actor_id=actor.id, reason=reason)
+    actor_id = None
+    if actor_orcid is None:
+        if rejudge_from is None:
+            raise ValueError("An actor ORCID iD is required without --rejudge-from")
+    else:
+        canonical = validate_orcid(actor_orcid)
+        actor = await db.scalar(select(User).where(User.orcid == canonical))
+        if actor is None:
+            raise ValueError(f"no account has the ORCID iD {canonical}")
+        if actor.user_role != USER_ROLE_ADMIN:
+            raise ValueError(f"{canonical} is {actor.user_role}; only an admin overrides an epoch")
+        actor_id = actor.id
+    if rejudge_from is None:
+        await epochs.override(db, epoch_id, actor_id=actor_id, reason=reason)
+        return
+    copied = await epochs.override_from(
+        db, epoch_id, actor_id=actor_id, reason=reason, from_stage=rejudge_from
+    )
+    print(f"epoch {epoch_id} re-judges from {rejudge_from}; copied: {', '.join(copied)}")
+
+
+async def unmatch_disease(db: AsyncSession, *, idea_id: uuid.UUID, reason: str) -> None:
+    """Remove the wrong disease match of idea ``idea_id`` through ``ideas.unmatch_disease``,
+    stamped with today's UTC date, and commit. Prints ``idea <id>: disease match <mondo id>
+    (<label>) removed; key is now <key>`` for the run log; ``<id>`` is the surviving idea's
+    when the new key was already another idea's and the two merged. Raises ValueError for a
+    blank reason or an idea ``ideas.unmatch_disease`` refuses."""
+    reason = _required(reason, "A reason")
+    today = datetime.now(UTC).date().isoformat()
+    # Read before the call: after a merge the surviving idea carries its own disease record.
+    before = await db.get(LandscapeIdea, idea_id)
+    removed = dict(before.disease) if before is not None and isinstance(before.disease, dict) else {}
+    idea = await ideas.unmatch_disease(db, idea_id, reason=reason, today=today)
+    await db.commit()
+    print(
+        f"idea {idea.id}: disease match {removed.get('mondo_id')} ({removed.get('label')}) "
+        f"removed; key is now {idea.idea_key}"
+    )
 
 
 async def disable_source(db: AsyncSession, *, source: str, reason: str) -> None:
@@ -174,8 +230,12 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("start-backfill")
     o = sub.add_parser("override-epoch")
     o.add_argument("--epoch", required=True, type=uuid.UUID)
-    o.add_argument("--actor-orcid", required=True)
+    o.add_argument("--actor-orcid")
     o.add_argument("--reason", required=True)
+    o.add_argument("--rejudge-from", choices=epochs._STAGES)
+    u = sub.add_parser("unmatch-disease")
+    u.add_argument("--idea", required=True, type=uuid.UUID)
+    u.add_argument("--reason", required=True)
     d = sub.add_parser("disable-source")
     d.add_argument("name")
     d.add_argument("--reason", required=True)
@@ -244,9 +304,12 @@ async def _run(args: argparse.Namespace) -> None:
             print("landscape_phase is backfill")
         elif args.command == "override-epoch":
             await override_epoch(
-                db, epoch_id=args.epoch, actor_orcid=args.actor_orcid, reason=args.reason
+                db, epoch_id=args.epoch, actor_orcid=args.actor_orcid, reason=args.reason,
+                rejudge_from=args.rejudge_from,
             )
             print(f"epoch {args.epoch} overridden")
+        elif args.command == "unmatch-disease":
+            await unmatch_disease(db, idea_id=args.idea, reason=args.reason)
         elif args.command == "disable-source":
             await disable_source(db, source=args.name, reason=args.reason)
 

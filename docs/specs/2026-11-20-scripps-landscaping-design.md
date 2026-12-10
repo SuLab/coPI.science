@@ -555,6 +555,11 @@ can therefore end somewhat over $100.
     - A card lists each member idea once, as its page does.
     - `/access-pending` and `/invite/<token>` send an open-view visitor to the list, and the
       read-only pages carry no help link.
+12. **A minimal re-run and generic names (owner, 2026-12-10).** Designed in
+    `docs/specs/2026-12-10-scripps-minimal-rerun-design.md`: the new epoch re-judges from the
+    cut and copies S2–S4 (`override-epoch --rejudge-from cut`), one idea's wrong disease match
+    is removed (`unmatch-disease`), and the rubric module and the landscaping extracts carry
+    generic names. The run order is in `docs/operations/landscaping.md`.
 
 ## 8. Acceptance
 

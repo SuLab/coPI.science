@@ -311,6 +311,22 @@ async def test_sample_size_respected(db_factory, fake, monkeypatch):
     assert len(await _audits(db_factory, epoch_id)) == 6
 
 
+async def test_a_sample_size_of_zero_audits_nothing(db_factory, fake, monkeypatch):
+    """``LANDSCAPE_REJECT_AUDIT_SIZE=0`` switches the audit off: with rejects waiting, no audit
+    row is made and no request is built (the minimal re-run's order relies on it)."""
+    monkeypatch.setattr(get_settings(), "landscape_reject_audit_size", 0)
+    epoch_id = await _epoch(db_factory)
+    for _ in range(3):
+        await _screen(db_factory, epoch_id, await _doc(db_factory))
+        await _idea(db_factory, epoch_id)
+
+    assert await reject_audit.submit_reject_audit(db_factory, epoch_id=epoch_id) == 0
+    assert await _audits(db_factory, epoch_id) == []
+    assert fake.params() == []
+    async with db_factory() as db:
+        assert (await db.scalars(select(LandscapeBatch))).all() == []
+
+
 async def test_disagreement_recorded(db_factory, fake):
     epoch_id = await _epoch(db_factory)
     screen_agree = await _screen(db_factory, epoch_id, await _doc(db_factory))

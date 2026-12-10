@@ -34,9 +34,10 @@ modules that already own the data (`epochs.py`, `ideas.py`), each reusing an exi
 
 ## Review focus
 
-1. `--rejudge-from` on an epoch whose changed stages are not a tail of the pipeline (only
-   `similarity` changed, say): refused with a message, never a set `copy_forward` rejects later
-   inside the worker loop. (Task 2)
+1. `--rejudge-from` leaving a copied set that is not closed upstream (changed stages `screen`
+   and `deep`, re-judging from `screen`, would copy `extract` while re-judging what feeds it):
+   refused with a message, never a set `copy_forward` rejects later inside the worker loop. An
+   epoch with only `similarity` changed is a legitimate candidate and is not refused. (Task 2)
 2. A worker restart between the override and the re-judge: the narrowed candidate is kept, not
    replaced by a fresh one with every stage changed. (Task 2)
 3. `unmatch-disease` when the new key is already another idea's: the two merge, the alias points
@@ -177,7 +178,7 @@ async def test_override_from_narrows_the_changed_stages_and_records_what_was_cop
                                   "unknown stage", "stage not changed", "not a pipeline tail"])
 async def test_override_from_refuses_and_writes_nothing(db_session, case): ...
     # "stage not changed": changed_stages=["deep", ...], from_stage="cut"
-    # "not a pipeline tail": changed_stages=["similarity"], from_stage="similarity"
+    # "not a pipeline tail": changed_stages=["screen", "deep"], from_stage="screen"
     # each: pytest.raises(ValueError), then the row equals what it was
 
 async def test_override_from_a_held_epoch_returns_it_to_candidate(db_session): ...

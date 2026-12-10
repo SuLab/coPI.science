@@ -2,6 +2,7 @@
 and the batch probe (spec 2026-11-20 §6.6, §7, C7, C9). Names and iDs are invented; the
 script's commits are savepoint releases under ``db_session``."""
 import contextlib
+import re
 import uuid
 
 import anthropic
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from scripts import scripps_admin
 from src.models import AppSetting, User
-from src.models.landscape import LandscapeEpoch, LandscapeReport, LandscapeSource
+from src.models.landscape import LandscapeEpoch, LandscapeIdea, LandscapeReport, LandscapeSource
 from src.routers.landscape import BackfillRefused
 
 pytestmark = pytest.mark.integration
@@ -256,3 +257,150 @@ async def test_wording_check_reads_each_live_epochs_stored_inputs(db_session, mo
     assert len(mine) > 10
     assert any(line.startswith(f"epoch {broken.id} (candidate): stored inputs unreadable") for line in out)
     assert not any(str(retired.id) in line for line in out)
+
+
+# --- re-judge from a stage, and unmatch a disease (design 2026-12-10 §6) -----------------------
+
+ALL_STAGES = ["screen", "extract", "triage", "cut", "deep", "rerank", "similarity", "label", "final"]
+
+
+async def _candidate_built_from_an_active_epoch(db) -> tuple[LandscapeEpoch, LandscapeEpoch]:
+    source = LandscapeEpoch(status="active", components={})
+    db.add(source)
+    await db.flush()
+    candidate = LandscapeEpoch(status="candidate", components={}, changed_stages=list(ALL_STAGES),
+                               built_from_epoch_id=source.id)
+    db.add(candidate)
+    await db.flush()
+    return source, candidate
+
+
+async def test_override_epoch_with_rejudge_from_narrows_and_reports(db_session, capsys):
+    admin = await scripps_admin.grant(
+        db_session, orcid=OWNER_ORCID, role="admin", name="Invented Owner"
+    )
+    source, candidate = await _candidate_built_from_an_active_epoch(db_session)
+
+    await scripps_admin.override_epoch(
+        db_session, epoch_id=candidate.id, actor_orcid=OWNER_ORCID,
+        reason="  Wording only.  ", rejudge_from="cut",
+    )
+    assert capsys.readouterr().out == (
+        f"epoch {candidate.id} re-judges from cut; copied: screen, extract, triage\n"
+    )
+    await db_session.refresh(candidate)
+    assert candidate.changed_stages == ["cut", "deep", "rerank", "similarity", "label", "final"]
+    assert candidate.override_actor_id == admin.id and candidate.override_at is not None
+    assert candidate.override_reason == (
+        f"Re-judged from cut: screen, extract, triage copied from epoch {source.id}, "
+        "as judged under that epoch's prompts. Wording only."
+    )
+
+
+async def test_override_epoch_with_rejudge_from_needs_no_actor(db_session, capsys):
+    """This stack has no accounts: the record is then the reason and the time."""
+    _, candidate = await _candidate_built_from_an_active_epoch(db_session)
+    await scripps_admin.override_epoch(
+        db_session, epoch_id=candidate.id, actor_orcid=None, reason="Wording only.",
+        rejudge_from="deep",
+    )
+    await db_session.refresh(candidate)
+    assert candidate.changed_stages == ["deep", "rerank", "similarity", "label", "final"]
+    assert candidate.override_actor_id is None and candidate.override_at is not None
+    assert candidate.override_reason.endswith("Wording only.")
+
+
+async def test_override_epoch_without_the_flag_is_unchanged(db_session, capsys):
+    await scripps_admin.grant(db_session, orcid=OWNER_ORCID, role="admin", name="Invented Owner")
+    _, candidate = await _candidate_built_from_an_active_epoch(db_session)
+
+    with pytest.raises(ValueError, match="actor"):
+        await scripps_admin.override_epoch(
+            db_session, epoch_id=candidate.id, actor_orcid=None, reason="invented reason"
+        )
+    await db_session.refresh(candidate)
+    assert candidate.override_at is None and candidate.changed_stages == ALL_STAGES
+
+    await scripps_admin.override_epoch(
+        db_session, epoch_id=candidate.id, actor_orcid=OWNER_ORCID, reason="invented reason"
+    )
+    await db_session.refresh(candidate)
+    assert candidate.changed_stages == ALL_STAGES
+    assert candidate.override_reason == "invented reason"
+    assert capsys.readouterr().out == ""
+
+
+async def test_override_epoch_refuses_a_stage_the_epoch_cannot_rejudge_from(db_session):
+    _, candidate = await _candidate_built_from_an_active_epoch(db_session)
+    candidate.changed_stages = ["deep", "rerank", "similarity", "label", "final"]
+    await db_session.flush()
+    with pytest.raises(ValueError):
+        await scripps_admin.override_epoch(
+            db_session, epoch_id=candidate.id, actor_orcid=None, reason="invented reason",
+            rejudge_from="cut",
+        )
+    await db_session.refresh(candidate)
+    assert candidate.override_at is None
+    assert candidate.changed_stages == ["deep", "rerank", "similarity", "label", "final"]
+
+
+def test_the_parser_offers_only_pipeline_stages(capsys):
+    parser = scripps_admin._parser()
+    args = parser.parse_args(
+        ["override-epoch", "--epoch", str(uuid.uuid4()), "--reason", "r", "--rejudge-from", "cut"]
+    )
+    assert args.rejudge_from == "cut" and args.actor_orcid is None
+    with pytest.raises(SystemExit) as refused:
+        parser.parse_args(["override-epoch", "--epoch", str(uuid.uuid4()), "--reason", "r",
+                           "--rejudge-from", "nonsense"])
+    assert refused.value.code == 2
+    assert "nonsense" in capsys.readouterr().err
+
+
+def test_main_exits_2_when_the_actor_is_missing_without_rejudge_from(monkeypatch, capsys):
+    @contextlib.asynccontextmanager
+    async def no_session():
+        yield None
+
+    # Refused before the session is used, so no database is reached.
+    monkeypatch.setattr(scripps_admin, "_session_factory", lambda: no_session)
+    assert scripps_admin.main(
+        ["override-epoch", "--epoch", str(uuid.uuid4()), "--reason", "an invented reason"]
+    ) == 2
+    assert "actor" in capsys.readouterr().err.lower()
+
+
+async def test_unmatch_disease_command_commits_and_reports(db_session, capsys):
+    epoch = LandscapeEpoch(status="active", components={})
+    db_session.add(epoch)
+    await db_session.flush()
+    idea = LandscapeIdea(
+        epoch_id=epoch.id, idea_type="biology", direction="inhibit", version_hash="v1",
+        idea_key="biology;prov:target:invk1;inhibit;MONDO:9999001",
+        targets=[{"as_written": "INVK1", "provisional_key": "prov:target:invk1"}],
+        disease={"as_written": "invented pox", "standard_name": "invented fever",
+                 "mondo_id": "MONDO:9999001", "label": "an unrelated invented term"},
+    )
+    db_session.add(idea)
+    await db_session.flush()
+
+    with pytest.raises(ValueError):
+        await scripps_admin.unmatch_disease(db_session, idea_id=idea.id, reason="   ")
+    await scripps_admin.unmatch_disease(db_session, idea_id=idea.id, reason="Wrong term.")
+
+    out = capsys.readouterr().out
+    await db_session.refresh(idea)
+    assert out == (
+        f"idea {idea.id}: disease match MONDO:9999001 (an unrelated invented term) removed; "
+        f"key is now {idea.idea_key}\n"
+    )
+    assert idea.idea_key.endswith("prov:disease:invented fever")
+    assert "mondo_id" not in idea.disease and idea.disease["label"] == "invented fever"
+    assert idea.disease["unmatched"]["reason"] == "Wrong term."
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", idea.disease["unmatched"]["on"])
+
+
+async def test_unmatch_disease_command_refuses_an_unknown_idea(db_session, capsys):
+    with pytest.raises(ValueError):
+        await scripps_admin.unmatch_disease(db_session, idea_id=uuid.uuid4(), reason="Wrong term.")
+    assert capsys.readouterr().out == ""
