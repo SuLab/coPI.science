@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 from src.agent import specialists
-from src.services import blackbird_rubric as br
+from src.services import screening_rubric as br
 from src.services.bands import BANDS, band_class, band_label
 
 REPO = Path(__file__).resolve().parents[2]

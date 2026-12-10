@@ -40,8 +40,8 @@ from src.agent.simulation import SimulationEngine
 from src.config import get_settings
 from src.database import make_engine
 from src.services.advisory_locks import ENGINE_LOCK_KEY, SessionAdvisoryLock
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.build_info import API_CALL_UNITS_NOTE
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
 logging.basicConfig(
     level=logging.INFO,

@@ -1531,15 +1531,15 @@ def _funder_free_snapshot() -> dict:
     from pathlib import Path
 
     from src.landscaping import panel
-    from src.landscaping.prompt_set import load_blackbird_extracts
-    from src.services.blackbird_rubric import parse_rubric
+    from src.landscaping.prompt_set import load_extracts
+    from src.services.screening_rubric import parse_rubric
 
     path = Path("prompts/rubric/scripps-rubric.toml")
     rubric = parse_rubric(path)
     return {
         **_snapshot(),
         "rubric": path.read_text(encoding="utf-8"),
-        "extracts": asdict(load_blackbird_extracts(rubric)),
+        "extracts": asdict(load_extracts(rubric)),
         "personas": {d: panel.compose_persona(d, rubric) for d in panel.PANEL_CHEMISTRY},
     }
 

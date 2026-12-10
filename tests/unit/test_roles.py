@@ -274,7 +274,7 @@ def test_scout_hub_prompts_state_the_title_only_limitation():
     ) in norm_system, "Citing Papers section still omits the title-only limitation"
 
 
-def test_scout_hub_assessment_follows_the_blackbird_rubric():
+def test_scout_hub_assessment_follows_the_screening_rubric():
     """The `<assessment_json>` skeleton lived in the now-deleted
     `phase5-new-post.md` override; Option A relocated it, unchanged in
     content, into `phase4-thread-reply.md`'s CONCLUDE-adjacent section (see

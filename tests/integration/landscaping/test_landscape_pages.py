@@ -35,7 +35,7 @@ from src.models.landscape import (
 from src.routers import workspace
 from src.routers.workspace import landscape as landscape_pages
 from src.services import landscape_view
-from src.services.blackbird_rubric import BANDING
+from src.services.screening_rubric import BANDING
 from src.web.navigation import WORKSPACE_NAVIGATION, navigation_for
 from tests import factories
 from tests.integration.test_manager_access import auth_headers

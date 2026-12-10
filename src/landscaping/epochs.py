@@ -37,9 +37,9 @@ from src.landscaping.criteria import (
 from src.landscaping.llm_client import STAGE_SPECS
 from src.landscaping.prompt_set import (
     JUDGING_FILES,
-    BlackbirdExtracts,
+    Extracts,
     PromptSet,
-    load_blackbird_extracts,
+    load_extracts,
     load_prompt_set,
     prompt_set_from_texts,
     system_prompt,
@@ -64,7 +64,7 @@ from src.models.landscape import (
     LandscapeSimilarity,
     LandscapeTriage,
 )
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     Rubric,
     load_rubric,
     loaded_rubric_bytes,
@@ -136,7 +136,7 @@ def current_components() -> dict:
     components: dict = {name: prompt_set.judging_hashes[name] for name in JUDGING_FILES}
     components["criteria"] = load_criteria().judging_hash
     components["rubric"] = load_rubric().content_hash
-    components["extracts"] = load_blackbird_extracts().content_hash
+    components["extracts"] = load_extracts().content_hash
     components["personas"] = _personas_hash(_composed_personas())
     for name in _MODEL_SETTINGS:
         components[name] = getattr(settings, name)
@@ -172,7 +172,7 @@ def build_snapshot() -> dict:
     """The judging inputs on disk and in settings, as stored on a new epoch (spec §7.11).
 
     Keys: ``prompt_set_version``; ``prompt_files`` (each ``JUDGING_FILES`` name -> text);
-    ``criteria`` (the criteria file's text); ``extracts`` (the ``BlackbirdExtracts`` fields);
+    ``criteria`` (the criteria file's text); ``extracts`` (the ``Extracts`` fields);
     ``rubric`` (the loaded rubric document's text); ``personas`` (each ``panel.PANEL_CHEMISTRY``
     domain -> its composed persona, ``panel.compose_persona``); ``models`` (stage -> model, for
     the eight judged model stages). Raises what the loaders raise (``CriteriaError`` for an
@@ -188,7 +188,7 @@ def build_snapshot() -> dict:
         "prompt_set_version": prompt_set.version,
         "prompt_files": {name: prompt_set.files[name] for name in JUDGING_FILES},
         "criteria": criteria_text,
-        "extracts": asdict(load_blackbird_extracts()),
+        "extracts": asdict(load_extracts()),
         "rubric": loaded_rubric_bytes().decode("utf-8"),
         "personas": _composed_personas(),
         "models": {
@@ -204,7 +204,7 @@ class EpochInputs:
 
     epoch_id: uuid.UUID
     ps: PromptSet
-    ex: BlackbirdExtracts
+    ex: Extracts
     criteria: Criteria
     rubric: Rubric
     #: Stage -> model, the ``build_snapshot`` keys.
@@ -254,7 +254,7 @@ async def epoch_inputs(db: AsyncSession, epoch_id: uuid.UUID) -> EpochInputs:
     inputs = EpochInputs(
         epoch_id=epoch_id,
         ps=prompt_set_from_texts(snapshot["prompt_set_version"], snapshot["prompt_files"]),
-        ex=BlackbirdExtracts(**snapshot["extracts"]),
+        ex=Extracts(**snapshot["extracts"]),
         criteria=parse_criteria(snapshot["criteria"], f"epoch {epoch_id} snapshot"),
         rubric=parse_rubric_bytes(snapshot["rubric"].encode("utf-8"), "epoch snapshot"),
         models=dict(snapshot["models"]),

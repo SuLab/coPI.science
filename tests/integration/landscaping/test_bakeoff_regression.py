@@ -43,7 +43,7 @@ from src.models.landscape import (
     LandscapeSimilarity,
     LandscapeTriage,
 )
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 
 pytestmark = pytest.mark.integration
 

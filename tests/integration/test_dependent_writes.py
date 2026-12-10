@@ -12,7 +12,7 @@ from src.agent.message_log import LogEntry
 from src.agent.simulation import SimulationEngine
 from src.agent.state import ThreadState
 from src.models import AgentMessage, OpportunityAssessment, SimulationRun, ThreadDecision
-from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+from src.services.screening_rubric import RUBRIC_WEIGHTS
 from tests.fakes import FakeSlackClient
 
 pytestmark = pytest.mark.integration

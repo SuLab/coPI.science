@@ -960,7 +960,7 @@
         {% if scale_max %}Bars are the score on the {{ revision.scale_min }}&ndash;{{ scale_max }} scale.{% else %}This row's revision is not in the registry, so its scale is unknown and no bars are drawn.{% endif %}
         The weighted score above was computed at write time from these dimension
         values and the weights of the revision that scored them
-        (src/services/blackbird_rubric.py) — an unscored dimension counted as zero.
+        (src/services/screening_rubric.py) — an unscored dimension counted as zero.
     </p>
     {{ chat_asks('scores', chat_available, chat_suggestions) }}
 </div>

@@ -359,7 +359,7 @@ async def test_the_add_form_renders_one_select_per_live_rubric_dimension(
     """Rendered from prompts/rubric/blackbird-rubric.toml, not from template
     literals: the form and the validator that stamps the score must read one
     document (design §2.3)."""
-    from src.services.blackbird_rubric import load_rubric
+    from src.services.screening_rubric import load_rubric
 
     rubric = load_rubric()
     assessment = await _seed_assessment(db_session)
@@ -387,7 +387,7 @@ async def test_the_form_shows_the_bots_own_score_beside_each_dimension(
     """A9, accepted with the anchoring cost recorded: disagreement has to be
     visible at the point of scoring. It must read as the BOT's claim, never as
     a pre-filled default — so the human's own select stays empty."""
-    from src.services.blackbird_rubric import load_rubric
+    from src.services.screening_rubric import load_rubric
 
     first = load_rubric().dimensions[0]
     assessment = await _seed_assessment(db_session)
@@ -415,7 +415,7 @@ async def test_the_form_shows_the_bots_own_score_beside_each_dimension(
 async def test_a_stored_review_renders_its_dimension_scores(
     client, db_session, admin, reviewer
 ):
-    from src.services.blackbird_rubric import (
+    from src.services.screening_rubric import (
         RUBRIC_CONTENT_HASH,
         RUBRIC_VERSION,
         load_rubric,
@@ -550,7 +550,7 @@ async def test_the_form_renders_for_a_reviewer_on_the_manager_surface(
 ):
     """The whole point of the feature: a reviewer, signed in as themselves,
     gets the scoring form on the only assessment surface they can reach."""
-    from src.services.blackbird_rubric import load_rubric
+    from src.services.screening_rubric import load_rubric
 
     first = load_rubric().dimensions[0]
     assessment = await _seed_assessment(db_session)

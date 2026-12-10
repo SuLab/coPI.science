@@ -56,8 +56,8 @@ from src.models.landscape import (
     LandscapeReport,
     LandscapeTriage,
 )
-from src.services.blackbird_rubric import Rubric
 from src.services.llm_pricing import cost_for_request
+from src.services.screening_rubric import Rubric
 
 #: The reference model of every bake-off stage (spec §10.1).
 REFERENCE_MODEL = "claude-opus-5"

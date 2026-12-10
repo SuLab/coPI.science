@@ -80,7 +80,7 @@ def test_every_dimension_has_an_owning_specialist():
     """A dimension with no owner is a dimension no specialist can be required
     for, so a bad score there is never sourced to an opinion. At the six-
     dimension grain every dimension is heavy enough to deserve one."""
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     owned = {
         dimension

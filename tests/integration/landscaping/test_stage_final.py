@@ -45,7 +45,7 @@ from src.models.landscape import (
     LandscapeReviewBatch,
     LandscapeReviewBatchItem,
 )
-from src.services import blackbird_rubric
+from src.services import screening_rubric
 
 pytestmark = pytest.mark.integration
 
@@ -55,7 +55,7 @@ DRAINED = datetime(2026, 10, 1, 8, 0, tzinfo=UTC)
 #: ``landscape_review_batches.issued_on`` is unique: one day per issued batch.
 _ISSUE_DAYS = itertools.count()
 #: The rubric on disk's dimensions, which ``epochs.build_snapshot`` stores.
-DIMENSION_KEYS = tuple(dim.key for dim in blackbird_rubric.load_rubric().dimensions)
+DIMENSION_KEYS = tuple(dim.key for dim in screening_rubric.load_rubric().dimensions)
 _RANK_WORDS = re.compile(r"\b(rank|ranks|ranked|ranking|position|positions)\b", re.IGNORECASE)
 
 
@@ -362,8 +362,8 @@ async def test_weighted_score_from_the_epochs_rubric(db_factory, monkeypatch):
     assert row.status == "done"
     assert seen == [(stored, verdict["scores"])] and seen[0][0] is stored
     # The model's own score and band are ignored; the values match the loaded rubric's.
-    assert row.weighted_score == blackbird_rubric.weighted_score(verdict["scores"])
-    assert row.band == blackbird_rubric.band(row.weighted_score)
+    assert row.weighted_score == screening_rubric.weighted_score(verdict["scores"])
+    assert row.band == screening_rubric.band(row.weighted_score)
     assert row.raw_verdict == verdict
     assert row.structured_lines and "INV1" in row.structured_lines[0]
     assert row.served_by_model == MODEL
@@ -403,7 +403,7 @@ async def test_invalid_gating_retried_then_failed(db_factory):
 
 
 async def test_claim_support_covers_every_bullet(db_factory):
-    assert "claim_support" in stage_schema("final", blackbird_rubric.load_rubric())["required"]
+    assert "claim_support" in stage_schema("final", screening_rubric.load_rubric())["required"]
     epoch_id = await _epoch(db_factory, "active")
     idea = await _idea(db_factory, epoch_id)
     opportunity_id = await _opportunity(db_factory, epoch_id, [idea.idea_key])

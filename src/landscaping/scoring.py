@@ -1,7 +1,7 @@
 """S4 scoring, computed in code from the triage result (spec §7.5), the S5 order (§7.6), and
 the six-dimension weighted score and band under an epoch's own rubric (S6, S9; spec §7.11).
 
-``weighted_score`` in ``src/services/blackbird_rubric.py`` is not used or changed: triage
+``weighted_score`` in ``src/services/screening_rubric.py`` is not used or changed: triage
 scores three of the rubric's six dimensions and blends in the evidence checklist (L62). It reads
 the process's loaded rubric, so S6 and S9 use ``epoch_weighted_score`` and ``epoch_band``, which
 compute the same values from the rubric an epoch stored.
@@ -16,7 +16,7 @@ from functools import lru_cache
 from typing import Any
 
 from src.services.bands import BANDS, band_for
-from src.services.blackbird_rubric import _round_for_band
+from src.services.screening_rubric import _round_for_band
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ def tie_key(idea_row, *, criteria) -> tuple:
 
 
 def epoch_weighted_score(rubric, scores: dict | None) -> float:
-    """``blackbird_rubric.weighted_score`` computed with ``rubric``'s weights, scale and band
+    """``screening_rubric.weighted_score`` computed with ``rubric``'s weights, scale and band
     thresholds instead of the process's loaded rubric.
 
     Keys match case- and whitespace-insensitively; a dimension that is missing, not a number
@@ -178,7 +178,7 @@ def epoch_weighted_score(rubric, scores: dict | None) -> float:
 
 
 def epoch_band(rubric, score: float) -> str:
-    """``blackbird_rubric.band`` with ``rubric``'s thresholds."""
+    """``screening_rubric.band`` with ``rubric``'s thresholds."""
     return band_for(
         score, {"advance_min": rubric.advance_min, "conditional_min": rubric.conditional_min}
     )

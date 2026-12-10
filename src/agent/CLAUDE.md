@@ -59,7 +59,7 @@ stopping, restarting).
   (`render_decline_headline`, `src/services/decline_claims.py`); it quotes the hub's public
   closing reply, never a sidecar. Owner decision 2026-10-16; see
   `docs/operations/blackbird-hub.md`.
-- `weighted_score` and `band` are computed (`src/services/blackbird_rubric.py`), never
+- `weighted_score` and `band` are computed (`src/services/screening_rubric.py`), never
   taken from the model. `panel_owed` is decided once at write time (`panel_is_owed`)
   and replayed by the read path, never re-derived.
 - `gating` values are the strings `met`, `not_met` and `unconfirmed`, never booleans.

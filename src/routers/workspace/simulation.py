@@ -23,10 +23,10 @@ from src.database import get_db
 from src.dependencies import get_admin_user
 from src.models import AdminAuditEvent, AppSetting, SimulationCommand, SimulationRun, User
 from src.services import display_format as fmt
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH
 from src.services.headline_claims import held_headline_counts
 from src.services.project_research import research_unavailable_reason
 from src.services.runs import latest_run_id
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH
 from src.services.simulation_control import (
     SYSTEM_STARTING,
     is_finalize_stop,

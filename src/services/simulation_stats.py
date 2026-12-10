@@ -62,11 +62,11 @@ from src.models import (
     ThreadDecision,
 )
 from src.services.assessment_detail import unvetted_panel_filter
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.build_info import BuildInfo, get_build_info
 from src.services.llm_pricing import cost_for_tokens
 from src.services.project_research import ledger_row_cost
 from src.services.projects_view import project_thread_roots
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
 #: Cap on how many `llm_call_logs` ROWS (not exploded calls) `stop_reason_taxonomy`
 #: and `latency_percentiles` will read, newest first. Exported so a caller (the

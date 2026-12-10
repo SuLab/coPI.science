@@ -15,7 +15,6 @@ from src.services.assessment_detail import (
     gating_rationale_map,
     normalize_gating_rationales,
 )
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from src.services.rubric_revisions import (
     PROVENANCE_ARCHIVED,
     PROVENANCE_LIVE,
@@ -23,6 +22,7 @@ from src.services.rubric_revisions import (
     PROVENANCE_UNSTAMPED,
     resolve_revision,
 )
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 
 GATING = {
     "life_sciences_domain": "met",

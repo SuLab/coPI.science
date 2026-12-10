@@ -57,7 +57,7 @@ from src.services.assessment_headline import (
     PROJECT_DISPLAY_CHARS,
     _clip_at_sentence,
 )
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.verdict_fields import VERDICT_FIELD, sidecar_column_kwargs
 
 if TYPE_CHECKING:

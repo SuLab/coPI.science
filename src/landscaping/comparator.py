@@ -48,9 +48,9 @@ from src.models.landscape import (
     LandscapeIdea,
     LandscapeTriage,
 )
-from src.services.blackbird_rubric import weighted_score
 from src.services.job_queue import job_error_text
 from src.services.json_extract import extract_json
+from src.services.screening_rubric import weighted_score
 
 logger = logging.getLogger(__name__)
 

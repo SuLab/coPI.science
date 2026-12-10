@@ -24,8 +24,8 @@ from src.models import (
     ThreadDecision,
 )
 from src.services import simulation_stats as stats
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.build_info import get_build_info
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from tests import factories
 
 pytestmark = pytest.mark.asyncio

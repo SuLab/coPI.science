@@ -69,7 +69,7 @@ _EXPECTED_TEXTS = 10 + 8 + 8 + 6   # stage prompts, personas, panel questions, c
 
 
 def _scripps_rubric():
-    from src.services.blackbird_rubric import parse_rubric
+    from src.services.screening_rubric import parse_rubric
     return parse_rubric(SCRIPPS_RUBRIC)
 
 
@@ -88,7 +88,7 @@ def test_the_wording_rule_fails_on_the_rubric_it_replaces():
     reports the funder's name, its grant sizes and its deal history, in the prompts that
     carry the rubric and in the budget persona's stage bar."""
     from src.landscaping import wording
-    from src.services.blackbird_rubric import parse_rubric
+    from src.services.screening_rubric import parse_rubric
 
     found = wording.violations(parse_rubric(BLACKBIRD_RUBRIC))
     assert any(line.startswith("system prompt: triage:") and "$100K" in line for line in found)
@@ -136,10 +136,10 @@ def test_no_landscaping_prompt_file_names_the_funder():
 def test_scripps_rubric_is_the_other_rubric_with_only_the_wording_changed():
     """Same structure, so stored rows and the code that reads them are unaffected: keys,
     weights, scale, thresholds, gate keys and titles, evidence lists and stage-bar domains."""
-    from src.services.blackbird_rubric import DEFAULT_RUBRIC_TITLE, parse_rubric
+    from src.services.screening_rubric import DEFAULT_RUBRIC_TITLE, parse_rubric
 
     ours, theirs = _scripps_rubric(), parse_rubric(BLACKBIRD_RUBRIC)
-    assert ours.version == "scripps-1.0.0" != theirs.version
+    assert ours.version == "scripps-1.0.1" != theirs.version
     assert ours.title == "Screening Rubric" and theirs.title == DEFAULT_RUBRIC_TITLE
     assert [(d.key, d.weight, d.title, d.evidence, d.specialist) for d in ours.dimensions] == \
         [(d.key, d.weight, d.title, d.evidence, d.specialist) for d in theirs.dimensions]
@@ -154,7 +154,7 @@ def test_scripps_rubric_is_the_other_rubric_with_only_the_wording_changed():
 
 
 def test_rendered_scripps_rubric_carries_its_own_heading():
-    from src.services.blackbird_rubric import parse_rubric, render_rubric_markdown
+    from src.services.screening_rubric import parse_rubric, render_rubric_markdown
 
     assert render_rubric_markdown(_scripps_rubric()).splitlines()[0] == "## Screening Rubric"
     assert render_rubric_markdown(parse_rubric(BLACKBIRD_RUBRIC)).splitlines()[0] == \

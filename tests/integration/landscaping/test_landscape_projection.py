@@ -21,7 +21,7 @@ from src.models import USER_ROLE_ADMIN, USER_ROLE_MANAGER, USER_ROLE_REVIEWER
 from src.models.landscape import LandscapeDecision
 from src.routers.workspace.landscape import _form_choices, _reason_tags
 from src.services import landscape_view
-from src.services.blackbird_rubric import BANDING
+from src.services.screening_rubric import BANDING
 from src.services.web_permissions import capabilities_for
 from src.web.presentation import ADMIN_KEYS, SECRET_KEYS, STAFF_KEYS, project_workspace
 from tests import factories

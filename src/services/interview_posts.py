@@ -2,7 +2,7 @@
 
 Imported by the worker (``src/services/trajectory_generation.py``), so it depends only on
 ``src.models`` and ``src.services.runs``; it must never pull in
-``src.services.blackbird_rubric`` or ``src.services.rubric_revisions``, which parse a TOML
+``src.services.screening_rubric`` or ``src.services.rubric_revisions``, which parse a TOML
 document under ``prompts/`` at import time (see ``src/services/interview_transcript.py``).
 
 An **interview** is a root lab post (``phase == "new_post"``, ``thread_ts IS NULL``) with

@@ -1,6 +1,6 @@
 import pytest
 
-from src.services.blackbird_rubric import RUBRIC_WEIGHTS, band, weighted_score
+from src.services.screening_rubric import RUBRIC_WEIGHTS, band, weighted_score
 
 
 def test_weights_are_the_six_dimensions_and_sum_to_one_hundred():

@@ -277,7 +277,7 @@ async def test_a_lost_ack_verdict_superseded_while_queued_is_dropped_once(engine
     """Verdict A's first commit reaches the server but raises, so A is queued with
     its write id and is also the landed row. Verdict B for the same thread then
     prunes A from the queue AND supersedes the landed A: one drop, A's."""
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory, run_id, sim = await _setup(engine)
     real_upsert = sim.verdicts.upsert

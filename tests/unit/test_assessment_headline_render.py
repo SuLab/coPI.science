@@ -23,8 +23,8 @@ covered, untouched, by `tests/unit/test_assessments_summary_post.py`.
 import pytest
 
 from src.services.assessment_headline import render_assessment_headline
-from src.services.blackbird_rubric import band as rubric_band
-from src.services.blackbird_rubric import weighted_score as rubric_weighted_score
+from src.services.screening_rubric import band as rubric_band
+from src.services.screening_rubric import weighted_score as rubric_weighted_score
 
 
 def test_a_scored_verdict_renders_all_five_fields():

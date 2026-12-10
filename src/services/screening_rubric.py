@@ -27,6 +27,9 @@ a proposal advances.
 
 One scale, one set of band lines.
 
+This module was renamed on 2026-12-10. The frozen rubric document's own comments still name
+it by its earlier file name; that document is pinned by golden masters and is not edited.
+
 Two failure modes matter enough to call out explicitly:
 
 * NaN and +/-inf must never reach the same clamp as an ordinary out-of-range

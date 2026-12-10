@@ -75,7 +75,7 @@ async def test_assessment_row_round_trips(db_session):
         confidence="Speculative",
         weighted_score=3.05,
         band="conditional",
-        # Tri-state strings — the shipped contract (see src/services/blackbird_rubric.py
+        # Tri-state strings — the shipped contract (see src/services/screening_rubric.py
         # and _normalize_gating): "not_met" (the PI declined) and "unconfirmed" (nobody
         # asked) are different answers, never a boolean.
         gating={"baltimore_commitment": "not_met", "life_sciences_domain": "met",
@@ -220,7 +220,7 @@ async def test_persist_assessment_recomputes_the_score_it_is_handed(engine):
             )).scalar_one()
             # Hand-computed under the six-dimension rubric (see
             # test_a_real_verdict_scores_as_hand_computed in
-            # tests/unit/test_blackbird_rubric.py for the same fixture and
+            # tests/unit/test_screening_rubric.py for the same fixture and
             # math: 100 + 75 + 75 + 60 + 10 + 20 = 340 / 100). The claim under
             # test: the stored score is COMPUTED, never the model's flattering
             # 4.8.
@@ -2152,7 +2152,7 @@ async def test_a_gapped_verdict_is_stored_and_flagged_not_discarded(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2198,7 +2198,7 @@ async def test_a_complete_panel_stores_an_unflagged_row(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2253,7 +2253,7 @@ async def test_an_unverifiable_floor_stores_the_empty_sentinel_not_null(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2515,7 +2515,7 @@ async def test_persist_assessment_records_that_a_panel_was_owed(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2572,7 +2572,7 @@ async def test_persist_assessment_records_that_no_panel_was_owed(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2617,7 +2617,7 @@ async def test_persist_assessment_records_the_interview_thread(engine):
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
     from src.agent.state import ThreadState
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2661,7 +2661,7 @@ async def test_a_caller_with_no_thread_stores_a_null_thread_id(engine):
 
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:
@@ -2700,7 +2700,7 @@ async def test_the_retry_queue_carries_panel_owed_and_thread_id(engine):
     from src.agent.engine.verdicts import Verdicts
     from src.agent.simulation import SimulationEngine
     from src.agent.state import ThreadState
-    from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_WEIGHTS
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as setup:

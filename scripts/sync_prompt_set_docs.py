@@ -45,7 +45,6 @@ from src.landscaping.prompt_set import (  # noqa: E402
     _target_rubric,
 )
 from src.landscaping.stages.deep import _FINAL_ROUND_TEXT, _PUBMED_DOWN  # noqa: E402
-from src.services.blackbird_rubric import load_rubric  # noqa: E402
 from src.services.landscape_chat_record import DOC_TITLES, LEGENDS  # noqa: E402
 from src.services.llm import SYNTHESIS_DATA_NOTICE  # noqa: E402
 from src.services.project_research import (  # noqa: E402
@@ -53,6 +52,7 @@ from src.services.project_research import (  # noqa: E402
     RESEARCH_ANGLES,
     RESEARCH_DOMAINS,
 )
+from src.services.screening_rubric import load_rubric  # noqa: E402
 
 DOCS = {
     "pi_lab": ROOT / "docs/specs/2026-08-07-pi-bot-prompts.md",

@@ -207,7 +207,7 @@ async def test_wording_check_passes_on_the_scripps_rubric_with_no_live_epoch(
     from pathlib import Path
 
     from src.landscaping import wording
-    from src.services.blackbird_rubric import parse_rubric
+    from src.services.screening_rubric import parse_rubric
 
     scripps = parse_rubric(Path("prompts/rubric/scripps-rubric.toml"))
     monkeypatch.setattr(wording, "load_rubric", lambda: scripps)
@@ -236,7 +236,7 @@ async def test_wording_check_reads_each_live_epochs_stored_inputs(db_session, mo
     from pathlib import Path
 
     from src.landscaping import epochs, wording
-    from src.services.blackbird_rubric import parse_rubric
+    from src.services.screening_rubric import parse_rubric
 
     scripps = parse_rubric(Path("prompts/rubric/scripps-rubric.toml"))
     monkeypatch.setattr(wording, "load_rubric", lambda: scripps)

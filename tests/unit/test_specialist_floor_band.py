@@ -119,7 +119,7 @@ def test_the_gate_is_case_and_whitespace_tolerant():
 def test_the_band_set_is_the_band_names_the_rubric_can_produce():
     """`band()` returns exactly advance/conditional/pass, so the gate's band
     side needs no vocabulary of its own."""
-    from src.services.blackbird_rubric import band
+    from src.services.screening_rubric import band
 
     produced = {
         band(score)

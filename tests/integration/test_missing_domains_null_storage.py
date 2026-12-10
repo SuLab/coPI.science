@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.agent.simulation import SimulationEngine
 from src.agent.state import ThreadState
 from src.models import OpportunityAssessment, SimulationRun
-from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+from src.services.screening_rubric import RUBRIC_WEIGHTS
 
 pytestmark = pytest.mark.integration
 

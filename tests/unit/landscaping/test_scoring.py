@@ -20,8 +20,8 @@ from src.landscaping.scoring import (
     tie_key,
     triage_score,
 )
-from src.services import blackbird_rubric
-from src.services.blackbird_rubric import load_rubric
+from src.services import screening_rubric
+from src.services.screening_rubric import load_rubric
 
 GATES = ("life_sciences_domain", "credible_science", "translational_potential")
 
@@ -187,14 +187,14 @@ def test_epoch_weighted_score_matches_the_loaded_rubric():
     rng = random.Random(20261030)
     for _ in range(2000):
         scores = _random_scores(rng, keys)
-        assert epoch_weighted_score(rubric, scores) == blackbird_rubric.weighted_score(scores), (
+        assert epoch_weighted_score(rubric, scores) == screening_rubric.weighted_score(scores), (
             scores
         )
     # Means just under a band threshold must not round across it.
     for threshold in (rubric.advance_min, rubric.conditional_min):
         for delta in (0.001, 0.004, 0.005, 0.006):
             scores = {key: threshold - delta for key in keys}
-            assert epoch_weighted_score(rubric, scores) == blackbird_rubric.weighted_score(scores)
+            assert epoch_weighted_score(rubric, scores) == screening_rubric.weighted_score(scores)
 
     # The score follows the rubric it is given, not the loaded one.
     first = rubric.dimensions[0]
@@ -202,16 +202,16 @@ def test_epoch_weighted_score_matches_the_loaded_rubric():
         dataclasses.replace(first, weight=first.weight * 10), *rubric.dimensions[1:]
     ))
     lopsided = {key: 1 for key in keys} | {first.key: 5}
-    assert epoch_weighted_score(reweighted, lopsided) > blackbird_rubric.weighted_score(lopsided)
+    assert epoch_weighted_score(reweighted, lopsided) > screening_rubric.weighted_score(lopsided)
 
 
 def test_epoch_band_matches_band():
     rubric = load_rubric()
     for hundredths in range(0, 601):
         score = hundredths / 100
-        assert epoch_band(rubric, score) == blackbird_rubric.band(score), score
+        assert epoch_band(rubric, score) == screening_rubric.band(score), score
     for score in (rubric.advance_min, rubric.conditional_min, math.nextafter(rubric.advance_min, 0)):
-        assert epoch_band(rubric, score) == blackbird_rubric.band(score)
+        assert epoch_band(rubric, score) == screening_rubric.band(score)
 
     raised = dataclasses.replace(rubric, advance_min=rubric.scale_max + 1)
-    assert epoch_band(raised, rubric.advance_min) != blackbird_rubric.band(rubric.advance_min)
+    assert epoch_band(raised, rubric.advance_min) != screening_rubric.band(rubric.advance_min)

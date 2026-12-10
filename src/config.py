@@ -475,7 +475,7 @@ class Settings(BaseSettings):
     # S9, the final assessment. Off on the Scripps test stack (owner decision 2026-11-24): no
     # S9 call is made and the pages rank opportunities by S7 alone (src/landscaping/s9_switch.py).
     landscape_final_enabled: bool = True
-    # The rubric document this process loads at import (src/services/blackbird_rubric.py).
+    # The rubric document this process loads at import (src/services/screening_rubric.py).
     # The Scripps test stack names prompts/rubric/scripps-rubric.toml, the same rubric with
     # no funder-specific wording (docker-compose.scripps.yml sets it).
     rubric_path: str = "prompts/rubric/blackbird-rubric.toml"

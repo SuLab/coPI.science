@@ -19,10 +19,10 @@ from src.landscaping.criteria import load_criteria
 from src.landscaping.panel import DOMAIN_QUESTIONS, PANEL_CHEMISTRY
 from src.landscaping.prompt_set import _criteria_vocab, _deal_breakers, _target_rubric
 from src.landscaping.stages.deep import _FINAL_ROUND_TEXT, _PUBMED_DOWN
-from src.services.blackbird_rubric import load_rubric
 from src.services.landscape_chat_record import DOC_TITLES, LEGENDS
 from src.services.llm import SYNTHESIS_DATA_NOTICE
 from src.services.project_research import FINAL_ANSWER_TEXT, RESEARCH_ANGLES, RESEARCH_DOMAINS
+from src.services.screening_rubric import load_rubric
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = [

@@ -159,7 +159,7 @@ def test_interview_posts_import_chain_avoids_the_rubric():
     module from adding a second path.)"""
     code = (
         "import sys, src.services.interview_posts; "
-        "assert 'src.services.blackbird_rubric' not in sys.modules; "
+        "assert 'src.services.screening_rubric' not in sys.modules; "
         "assert 'src.services.rubric_revisions' not in sys.modules"
     )
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0

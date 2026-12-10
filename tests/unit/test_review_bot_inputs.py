@@ -16,7 +16,7 @@ def test_transcript_loader_module_is_dependency_free():
     tree = ast.parse(src)
     mods = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} | {
         n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-    for banned in ("blackbird_rubric", "rubric_revisions", "assessment_detail"):
+    for banned in ("screening_rubric", "rubric_revisions", "assessment_detail"):
         assert not any(banned in m for m in mods), mods
 
 

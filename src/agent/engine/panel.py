@@ -17,9 +17,9 @@ from src.agent.specialists import (
 )
 from src.agent.state import ThreadState
 from src.models import SpecialistConsult
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
-from src.services.blackbird_rubric import band as rubric_band
-from src.services.blackbird_rubric import weighted_score as rubric_weighted_score
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+from src.services.screening_rubric import band as rubric_band
+from src.services.screening_rubric import weighted_score as rubric_weighted_score
 
 if TYPE_CHECKING:
     from src.agent.engine.slack_io import SlackIO
@@ -530,7 +530,7 @@ class Panel:
         are nullable for exactly this case; leave them unset rather than record a
         verdict nobody rendered.
 
-        One scale, one evidence bar (src/services/blackbird_rubric.py).
+        One scale, one evidence bar (src/services/screening_rubric.py).
         """
         scores = verdict.get("scores") if isinstance(verdict.get("scores"), dict) else {}
         if not scores:

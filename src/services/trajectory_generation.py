@@ -20,7 +20,7 @@ the interview's posts (posts landed after it was written) is regenerated with it
 attempts restarted. The daily dollar ceiling (``interview_trajectories_daily_usd_limit``)
 counts these rows only. Nothing here logs line text.
 
-This module is imported by the worker, which already loads ``src.services.blackbird_rubric``
+This module is imported by the worker, which already loads ``src.services.screening_rubric``
 and ``src.services.rubric_revisions`` through ``src.services.assessment_chat`` (the chat
 suggestions generator's import, and this module's ``FALLBACK_BETA``/``entries_cost``), so a
 malformed rubric document stops the worker either way. The post helpers it shares with the
@@ -44,8 +44,8 @@ from typing import Any
 
 import anthropic
 from sqlalchemy import func, select
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.config import get_settings

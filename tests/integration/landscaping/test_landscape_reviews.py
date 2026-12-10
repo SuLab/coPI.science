@@ -35,7 +35,7 @@ from src.models.landscape import (
     LandscapeReviewEvent,
 )
 from src.services import landscape_view
-from src.services.blackbird_rubric import RUBRIC_VERSION, load_rubric
+from src.services.screening_rubric import RUBRIC_VERSION, load_rubric
 from tests import factories
 from tests.integration.test_manager_access import auth_headers
 

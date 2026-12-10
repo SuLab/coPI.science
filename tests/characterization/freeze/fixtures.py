@@ -18,7 +18,7 @@ from src.agent.message_log import LogEntry
 from src.agent.simulation import SimulationEngine
 from src.agent.state import ThreadState
 from src.models import AssessmentDrop, AssessmentReview, OpportunityAssessment, SpecialistConsult
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from tests import factories
 from tests.assessment_chat_support import (
     CONSULT_CONCERN,

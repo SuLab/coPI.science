@@ -5,8 +5,8 @@ import pytest
 from sqlalchemy import delete, select
 
 from src.models import RubricDocument
-from src.services import blackbird_rubric as br
 from src.services import rubric_revisions
+from src.services import screening_rubric as br
 from src.services.rubric_documents import record_loaded_rubric
 
 pytestmark = pytest.mark.integration

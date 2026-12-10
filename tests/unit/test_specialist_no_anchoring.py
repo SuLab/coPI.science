@@ -55,7 +55,7 @@ import pytest
 
 from src.agent.specialists import VERDICT_SIGNALS, persona_path
 from src.agent.tools import _execute_consult_specialist
-from src.services.blackbird_rubric import render_stage_bar_markdown
+from src.services.screening_rubric import render_stage_bar_markdown
 from tests.fakes import FakeAnthropic
 
 _SCORE = re.compile(r"\b\d\.\d{1,2}\b")

@@ -58,7 +58,6 @@ from src.models import (
     User,
 )
 from src.services.assessment_headline import _clip_at_sentence
-from src.services.blackbird_rubric import BANDING, RUBRIC_VERSION, load_rubric
 from src.services.interview_transcript import load_interview_thread
 from src.services.prose_citations import _is_linkable
 from src.services.rubric_revisions import (
@@ -68,6 +67,7 @@ from src.services.rubric_revisions import (
     RubricRevisionView,
     resolve_revision,
 )
+from src.services.screening_rubric import BANDING, RUBRIC_VERSION, load_rubric
 
 # Hard bounds. This page is a read of unbounded production data: a channel can
 # hold hundreds of hub turns and a retrieve_full_text result can be an entire

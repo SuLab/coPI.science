@@ -8,8 +8,8 @@ import pytest
 from markupsafe import escape
 
 from src.models import USER_ROLE_ADMIN, USER_ROLE_MANAGER, OpportunityAssessment
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from src.services.rubric_revisions import resolve_revision
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from tests import factories
 from tests.integration.test_assessment_detail_page import _main, _signal_columns, _signals_card
 from tests.integration.test_assessment_queue_controls import _details_slice

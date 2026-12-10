@@ -6,20 +6,22 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from src.agent import project_prompts, prompt_snapshot
-from src.agent.dois import extract_dois as _extract_dois  # noqa: F401  (re-export: tests/unit/test_leaf_modules.py, tests/characterization/test_agent_turn_gm.py)
+from src.agent.dois import (
+    extract_dois as _extract_dois,  # noqa: F401  (re-export: tests/unit/test_leaf_modules.py, tests/characterization/test_agent_turn_gm.py)
+)
 from src.agent.dois import find_citations
 from src.agent.post_types import render_menu
 from src.agent.project_guidance import ProjectTurn
-from src.agent.publication_records import LabPublicationRecord, PublicationIds, build_record
 from src.agent.prompt_safety import delimit
+from src.agent.publication_records import LabPublicationRecord, PublicationIds, build_record
 from src.agent.role_capabilities import hub_role_names
 from src.agent.roles import DEFAULT_ROLE, resolve_prompt_path
 from src.agent.state import AgentState, ThreadState
 from src.agent.thread_guidance import phase4_guidance
 from src.models.agent_activity import VISIBILITY_COLLAB_PRIVATE, VISIBILITY_PUBLIC
 from src.services import project_plan
-from src.services.blackbird_rubric import render_rubric_markdown
 from src.services.fs import atomic_write_text
+from src.services.screening_rubric import render_rubric_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +29,7 @@ PROFILES_DIR = Path("profiles")
 
 # The placeholder the scout_hub system prompt carries where the rendered
 # screening rubric goes (see _compose_system_prompt). src.services
-# .blackbird_rubric imports nothing from src.agent, so this import is
+# .screening_rubric imports nothing from src.agent, so this import is
 # acyclic — the rubric document is stdlib-parsed data, not agent code.
 _RUBRIC_PLACEHOLDER = "{rubric}"
 
@@ -411,7 +413,7 @@ class Agent:
         # The scouting hub's system prompt carries the screening rubric as a
         # `{rubric}` placeholder, rendered from prompts/rubric/
         # blackbird-rubric.toml so the prompt the hub reads and the score
-        # src/services/blackbird_rubric.py computes cannot drift apart. Rendered
+        # src/services/screening_rubric.py computes cannot drift apart. Rendered
         # only when the placeholder is present: pi_lab's global agent-system.md
         # has none, so this is a no-op there (and the pi_lab golden masters stay
         # byte-identical). str.replace, NOT str.format — prompt and profile files

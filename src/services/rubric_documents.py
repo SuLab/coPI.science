@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import RubricDocument
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, loaded_rubric_bytes
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, loaded_rubric_bytes
 
 
 async def record_loaded_rubric(db: AsyncSession) -> None:

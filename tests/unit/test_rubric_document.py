@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     BANDING,
     RUBRIC_CONTENT_HASH,
     RUBRIC_PATH,

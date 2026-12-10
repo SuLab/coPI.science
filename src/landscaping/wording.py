@@ -31,11 +31,11 @@ from src.landscaping.criteria import load_criteria
 from src.landscaping.prompt_set import (
     _STAGE_FILES,
     JUDGING_FILES,
-    load_blackbird_extracts,
+    load_extracts,
     load_prompt_set,
     system_prompt,
 )
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 
 #: The funder, its two arms and its funding vehicles. (The first institution's names are held
 #: out of the same texts by tests/unit/landscaping/test_scripps_wording.py.)
@@ -61,7 +61,7 @@ def model_texts(rubric=None) -> dict[str, str]:
 
     rubric = rubric if rubric is not None else load_rubric()
     prompt_set = load_prompt_set()
-    extracts = load_blackbird_extracts(rubric)
+    extracts = load_extracts(rubric)
     criteria = load_criteria()
     texts = {
         f"system prompt: {stage}": system_prompt(

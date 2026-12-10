@@ -2,7 +2,7 @@
 
 Deliberately dependency-free beyond stdlib + SQLAlchemy + `src.models`: this
 module is imported by the worker's review-bot job handler, and the
-worker must never pull in `src.services.blackbird_rubric` or
+worker must never pull in `src.services.screening_rubric` or
 `src.services.rubric_revisions` — both fail-fast parse a TOML document under
 `prompts/` at import time. Once the worker bind-mounts `prompts/`, a
 mid-edit or malformed rubric document would otherwise crash-loop the whole

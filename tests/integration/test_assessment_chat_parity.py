@@ -40,7 +40,7 @@ from src.models import (
 )
 from src.services import assessment_detail, rubric_revisions
 from src.services.assessment_chat_record import load_chat_record, quoted_lines
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 from tests import factories
 from tests.integration.test_manager_access import auth_headers
 

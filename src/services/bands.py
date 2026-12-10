@@ -2,7 +2,7 @@
 existing [banding] keys by name; nothing here changes the rubric (B22). The
 stored vocabulary ("advance"/"conditional"/"pass") is unchanged; "pass" means
 pass ON the deal and displays as BANDING["pass_label"]. Dependency-free:
-blackbird_rubric imports this module, not the other way round."""
+screening_rubric imports this module, not the other way round."""
 
 from __future__ import annotations
 

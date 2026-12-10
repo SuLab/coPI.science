@@ -17,13 +17,13 @@ from src.landscaping.prompt_set import (
     PROMPT_DIR,
     PromptSetError,
     chat_prompt_matches,
-    load_blackbird_extracts,
+    load_extracts,
     load_prompt_set,
     prompt_set_from_texts,
     stamp,
     system_prompt,
 )
-from src.services.blackbird_rubric import load_rubric, render_rubric_markdown
+from src.services.screening_rubric import load_rubric, render_rubric_markdown
 
 STANDARDS_HEADING = "## Opportunity Assessment Quality Standards"
 PRACTICE_STARTS = ("**What this looks like in practice.**", "Or: an institution has chemical matter")
@@ -55,7 +55,7 @@ def _extract_dir(root: Path) -> Path:
 
 
 def test_extracts_are_the_landscaping_files_with_the_rubric_rendered_in():
-    ex = load_blackbird_extracts()
+    ex = load_extracts()
     standards = (PROMPT_DIR / "standards.md").read_text(encoding="utf-8")
 
     rubric_md = render_rubric_markdown()
@@ -80,7 +80,7 @@ def test_extracts_are_the_landscaping_files_with_the_rubric_rendered_in():
 
 def test_extracts_render_the_rubric_they_are_given(tmp_path):
     """The standards carry the rubric passed in, not the process's loaded one."""
-    from src.services.blackbird_rubric import RUBRIC_PATH, parse_rubric
+    from src.services.screening_rubric import RUBRIC_PATH, parse_rubric
 
     other = tmp_path / "rubric.toml"
     text = RUBRIC_PATH.read_text(encoding="utf-8")
@@ -89,16 +89,16 @@ def test_extracts_render_the_rubric_they_are_given(tmp_path):
         text.replace('title = "Credible science"', 'title = "An invented gate title"'),
         encoding="utf-8",
     )
-    ex = load_blackbird_extracts(parse_rubric(other))
+    ex = load_extracts(parse_rubric(other))
     assert "An invented gate title" in ex.standards
-    assert "An invented gate title" not in load_blackbird_extracts().standards
+    assert "An invented gate title" not in load_extracts().standards
 
 
 @pytest.mark.parametrize("damage", ["no standards", "no practice", "no contract",
                                     "empty contract", "no rubric line", "no set record"])
 def test_a_missing_extract_input_raises(tmp_path, damage):
     d = _extract_dir(tmp_path)
-    assert load_blackbird_extracts(dir=d) == load_blackbird_extracts()
+    assert load_extracts(dir=d) == load_extracts()
     if damage == "no rubric line":
         text = (d / "standards.md").read_text(encoding="utf-8")
         assert text.count("{rubric}") == 1
@@ -110,7 +110,7 @@ def test_a_missing_extract_input_raises(tmp_path, damage):
                 "no contract": "contract.md", "no set record": "set.toml"}[damage]
         (d / name).unlink()
     with pytest.raises(PromptSetError):
-        load_blackbird_extracts(dir=d)
+        load_extracts(dir=d)
 
 
 def test_hash_without_restamp_raises(tmp_path):
@@ -185,7 +185,7 @@ def test_target_rubric_block_matches_load_rubric(tmp_path):
     d = _make_set(tmp_path, extract="{target_rubric}\n")
     rubric = load_rubric()
     out = system_prompt(
-        "extract", ps=load_prompt_set(d), ex=load_blackbird_extracts(),
+        "extract", ps=load_prompt_set(d), ex=load_extracts(),
         criteria=load_criteria(), rubric=rubric,
     )
     by_key = {dim.key: dim.evidence for dim in rubric.dimensions}
@@ -201,7 +201,7 @@ def test_system_prompt_fills_placeholders_and_appends_extracts(tmp_path):
         final="{criteria_scope}\n{criteria_vocab}\n{deal_breakers}\n{data_notice}\n",
         screen="{criteria_scope}\n",
     )
-    ps, ex, criteria = load_prompt_set(d), load_blackbird_extracts(), load_criteria()
+    ps, ex, criteria = load_prompt_set(d), load_extracts(), load_criteria()
     final = system_prompt("final", ps=ps, ex=ex, criteria=criteria, rubric=load_rubric())
     assert "{criteria_scope}" not in final and criteria.scope_text in final
     assert " < ".join(criteria.evidence_grades) in final

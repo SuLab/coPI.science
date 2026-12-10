@@ -41,7 +41,7 @@ from src.services.assessment_reviews import (
     enqueue_pending_analyses,
     submit_feedback,
 )
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 from tests import factories
 
 _HAPPY = '{"target": "scout_hub", "suggestion": "S", "rationale": "R"}'

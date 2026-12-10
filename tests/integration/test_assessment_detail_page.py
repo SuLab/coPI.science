@@ -428,7 +428,7 @@ async def test_pass_recommendation_and_band_render_as_decline_on_the_detail_page
     """The stored vocabulary is unchanged (`recommendation`/`band` keep writing
     "pass") — only the display form, via `banding.pass_label`, changes. Both
     the recommendation chip and the band label route through it."""
-    from src.services.blackbird_rubric import BANDING
+    from src.services.screening_rubric import BANDING
 
     run = await factories.make_simulation_run(db_session)
     assessment = OpportunityAssessment(
@@ -894,7 +894,7 @@ async def test_the_assessments_legend_states_the_rubric_thresholds(
     """The legend used to hard-code "≥4.0 / 3.0–3.9 / <3.0". Those numbers now
     come from prompts/rubric/blackbird-rubric.toml via BANDING, so a
     recalibration cannot leave the page confidently stating the old bar."""
-    from src.services.blackbird_rubric import BANDING, RUBRIC_VERSION
+    from src.services.screening_rubric import BANDING, RUBRIC_VERSION
 
     run, _ = await _seed(db_session)
     html = (
@@ -2392,7 +2392,7 @@ async def test_a_consults_concerns_render_as_risk_sub_bullets(
 async def _seed_live_stamped(
     db_session, *, scores=None, gating=None, dimension_rationales=None, strengths=None
 ):
-    from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+    from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
     run = await factories.make_simulation_run(db_session)
     assessment = OpportunityAssessment(
@@ -2660,7 +2660,7 @@ async def test_each_sections_derived_rows_are_grouped_and_labelled_by_source(
     red flags, specialist consults — and each kind renders as its own labelled
     group, in the service's append order, with every row under the group of
     its own source and none lost or duplicated by the split."""
-    from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+    from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
     run = await factories.make_simulation_run(db_session)
     root_ts = f"{time.time():.6f}"

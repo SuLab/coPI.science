@@ -29,11 +29,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.agent.simulation import SimulationEngine
 from src.models import OpportunityAssessment, SimulationRun
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     RUBRIC_VERSION,
     RUBRIC_WEIGHTS,
 )
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     band as rubric_band,
 )
 

@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from src.services import blackbird_rubric as br
 from src.services import rubric_revisions as rr
+from src.services import screening_rubric as br
 from tests.unit._frozen_parse_rubric import frozen_parse_rubric
 
 FROZEN = (

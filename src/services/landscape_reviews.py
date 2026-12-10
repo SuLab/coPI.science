@@ -41,7 +41,7 @@ from src.models.landscape import (
     LandscapeReviewEvent,
 )
 from src.services.assessment_reviews import _validate, _validate_comment
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 
 logger = logging.getLogger(__name__)
 

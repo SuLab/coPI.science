@@ -16,7 +16,7 @@ from src.agent.agent import (
 )
 from src.agent.project_guidance import project_turn
 from src.agent.state import ThreadState
-from src.services.blackbird_rubric import render_rubric_markdown
+from src.services.screening_rubric import render_rubric_markdown
 
 TOKEN_RE = re.compile(r"\{[a-z_]+\}")
 PERSONA = "# Gordy Lab\n\n## Research Summary\nMetabolomics of {small} cohorts.\n"

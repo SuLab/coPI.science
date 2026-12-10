@@ -32,7 +32,7 @@ from src.models import (
     SimulationRun,
     User,
 )
-from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+from src.services.screening_rubric import RUBRIC_WEIGHTS
 from tests import factories
 from tests.fakes import FakeSlackClient
 

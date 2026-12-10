@@ -5,7 +5,7 @@ research tool returned), names (no other lab, PI or bot), completeness of the pl
 the posting text and its two-Slack-message limit, and the outcome of a project's close.
 Spec: docs/specs/2026-10-22-idea-pitching-prototype-design.md §5.3–§5.6, §5.9.
 
-Imports nothing from ``src.agent.engine`` or ``src.services.blackbird_rubric``; from
+Imports nothing from ``src.agent.engine`` or ``src.services.screening_rubric``; from
 ``src.models`` only the status constants of ``src.models.hub_project``; from ``src.agent``
 only ``persona_sections`` and ``slack_client.split_for_wire``.
 """

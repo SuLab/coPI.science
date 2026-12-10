@@ -56,7 +56,7 @@ from src.models.landscape import (
     LandscapeRanking,
 )
 from src.services import advisory_locks
-from src.services.blackbird_rubric import weighted_score
+from src.services.screening_rubric import weighted_score
 
 logger = logging.getLogger(__name__)
 

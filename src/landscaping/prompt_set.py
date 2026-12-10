@@ -27,8 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.landscaping.criteria import Criteria
-from src.services.blackbird_rubric import render_rubric_markdown
 from src.services.llm import SYNTHESIS_DATA_NOTICE
+from src.services.screening_rubric import render_rubric_markdown
 
 PROMPT_DIR = Path("prompts/landscaping")
 SET_FILE = "set.toml"
@@ -64,7 +64,7 @@ _STAGE_EXTRACTS = {
 STANDARDS_FILE = "standards.md"
 PRACTICE_FILE = "practice.md"
 CONTRACT_FILE = "contract.md"
-#: The files the extracts are read from, in ``BlackbirdExtracts`` field order.
+#: The files the extracts are read from, in ``Extracts`` field order.
 EXTRACT_FILES = (STANDARDS_FILE, PRACTICE_FILE, CONTRACT_FILE)
 # The line of ``standards.md`` the rendered rubric takes the place of; it ends the file.
 _RUBRIC_LINE = "{rubric}"
@@ -88,7 +88,7 @@ class PromptSet:
 
 
 @dataclass(frozen=True)
-class BlackbirdExtracts:
+class Extracts:
     """The text appended to the judging prompts (spec §8.2), from ``EXTRACT_FILES``.
     ``standards`` ends with the rendered rubric in place of the ``{rubric}`` line.
     ``scout_hub_version`` keeps the name stored epoch snapshots use; it holds the version of
@@ -227,7 +227,7 @@ def _line_start(text: str, line: str, source: Path, after: int = 0) -> int:
     return match.start()
 
 
-def load_blackbird_extracts(rubric=None, dir: Path = PROMPT_DIR) -> BlackbirdExtracts:
+def load_extracts(rubric=None, dir: Path = PROMPT_DIR) -> Extracts:
     """Read the §8.2 extracts from ``EXTRACT_FILES`` in ``dir``, rendering ``rubric`` (a
     parsed rubric; the process's loaded one when None) into the standards. Raises
     ``PromptSetError`` when a file is unreadable or empty, or ``standards.md`` has no
@@ -246,7 +246,7 @@ def load_blackbird_extracts(rubric=None, dir: Path = PROMPT_DIR) -> BlackbirdExt
     practice = texts[PRACTICE_FILE].rstrip()
     contract = texts[CONTRACT_FILE].rstrip()
     joined = "\n\n".join((standards, practice, contract))
-    return BlackbirdExtracts(
+    return Extracts(
         standards=standards,
         practice=practice,
         contract=contract,
@@ -286,7 +286,7 @@ def _target_rubric(rubric) -> str:
     return "\n".join(lines)
 
 
-def system_prompt(stage: str, *, ps: PromptSet, ex: BlackbirdExtracts, criteria: Criteria, rubric) -> str:
+def system_prompt(stage: str, *, ps: PromptSet, ex: Extracts, criteria: Criteria, rubric) -> str:
     """The system prompt for ``stage``: its file with the five placeholders filled, then
     the stage's extracts (spec §8.2). ``rubric`` is a parsed rubric
     (``load_rubric()``). The fenced dossier belongs in the user message, built by the

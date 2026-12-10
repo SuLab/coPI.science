@@ -102,7 +102,6 @@ from src.config import get_settings
 from src.models import AgentChannel, AgentRegistry, OpportunityAssessment, SimulationRun
 from src.services.advisory_locks import ENGINE_LOCK_KEY, SessionAdvisoryLock
 from src.services.assessment_headline import render_assessment_headline
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.headline_claims import (
     claim_row,
     claim_thread,
@@ -111,6 +110,7 @@ from src.services.headline_claims import (
     release_claim,
 )
 from src.services.interview_state import ended_thread_ids
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.slack_tokens import env_token, is_valid_token
 
 logger = logging.getLogger("backfill_assessment_headlines")

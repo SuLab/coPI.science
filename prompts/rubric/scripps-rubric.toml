@@ -2,7 +2,7 @@
 #
 # Loaded in place of prompts/rubric/blackbird-rubric.toml when RUBRIC_PATH names this file
 # (src/config.py `rubric_path`; docker-compose.scripps.yml sets it for the app and the
-# landscaping worker). src/services/blackbird_rubric.py loads it once at import, validates
+# landscaping worker). src/services/screening_rubric.py loads it once at import, validates
 # it and renders it into the landscaping prompts; the Landscape pages read its titles,
 # weights and banding from the same load.
 #
@@ -25,12 +25,14 @@
 # `scoring_preamble`.
 
 [meta]
-version = "scripps-1.0.0"
+version = "scripps-1.0.1"
 date = "2026-12-10"
 # The heading the rubric section carries in a prompt (render_rubric_markdown).
 title = "Screening Rubric"
 source = "prompts/rubric/blackbird-rubric.toml 3.5.0, with every funder-specific term removed (owner decision, 2026-12-10)"
 changelog = """
+scripps-1.0.1 (2026-12-10): comments name the renamed module (screening_rubric); no
+rendered text changed.
 scripps-1.0.0 (2026-12-10): first version. The structure, keys, weights
 (25/25/25/15/5/5), scale, thresholds (3.4/2.8) and evidence lists of the 3.5.0
 document it was copied from; the anchors, preamble, banding semantics, heuristic
@@ -101,7 +103,7 @@ the conversation and your assessment.
 # titles and descriptions may be reworded here but the keys themselves rename
 # only together with the sidecar skeleton
 # (prompts/landscaping/contract.md) and the validator tuple
-# (src/services/blackbird_rubric.py). The validator rejects a fourth key.
+# (src/services/screening_rubric.py). The validator rejects a fourth key.
 # ---------------------------------------------------------------------------
 
 [gating.life_sciences_domain]

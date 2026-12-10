@@ -70,8 +70,8 @@ from src.models.landscape import (
     LandscapeReviewBatchItem,
 )
 from src.services.assessment_detail import normalize_key_points
-from src.services.blackbird_rubric import Rubric
 from src.services.job_queue import job_error_text
+from src.services.screening_rubric import Rubric
 from src.services.verdict_fields import sidecar_column_kwargs
 
 STAGE = "final"

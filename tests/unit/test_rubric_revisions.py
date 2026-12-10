@@ -6,7 +6,6 @@ import re
 import pytest
 
 from src.services import rubric_revisions as rr
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from src.services.rubric_revisions import (
     PROVENANCE_ARCHIVED,
     PROVENANCE_LIVE,
@@ -15,6 +14,7 @@ from src.services.rubric_revisions import (
     live_revision_view,
     resolve_revision,
 )
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 
 
 def test_the_live_view_mirrors_the_loaded_document():

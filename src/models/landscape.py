@@ -1290,7 +1290,7 @@ class LandscapeAssessment(Base):
     funnel_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
     recommendation: Mapped[str | None] = mapped_column(String(30), nullable=True)
     confidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    #: Computed by ``blackbird_rubric.weighted_score``.
+    #: Computed by ``screening_rubric.weighted_score``.
     weighted_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     band: Mapped[str | None] = mapped_column(String(20), nullable=True)
     gating: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)

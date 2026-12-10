@@ -52,8 +52,8 @@ from __future__ import annotations
 
 import re
 
-from src.services.blackbird_rubric import band as _rubric_band
-from src.services.blackbird_rubric import weighted_score as _rubric_weighted_score
+from src.services.screening_rubric import band as _rubric_band
+from src.services.screening_rubric import weighted_score as _rubric_weighted_score
 
 # This post's own display bound. `company_or_project` is a `Text` column with no
 # width, so an unbounded value would turn a HEADLINE into a wall of model text
@@ -315,7 +315,7 @@ def _gate_statuses(reply: str) -> dict[str, str]:
     / biomedical"). The window stops at ``;``, ``.``, a newline or another gate's title,
     so one clause's status never lends itself to the next gate. The first mention with
     a status decides; a gate named as met, or not named, is absent."""
-    from src.services.blackbird_rubric import load_rubric
+    from src.services.screening_rubric import load_rubric
 
     text = _gate_text(reply)
     titles = {gate["title"]: _gate_text(gate["title"]) for gate in load_rubric().gating.values()}

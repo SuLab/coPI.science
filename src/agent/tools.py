@@ -27,10 +27,10 @@ from src.agent.specialists import (
 from src.agent.thread_guidance import CONCLUDE, phase4_guidance
 from src.agent.tool_definitions import PROJECT_TOOL_DEFINITIONS, TOOL_DEFINITIONS
 from src.services import project_search
-from src.services.blackbird_rubric import render_stage_bar_markdown
 from src.services.llm import generate_agent_response, is_truncated_stop
 from src.services.patents import PriorArtResult, search_prior_art
 from src.services.pubmed import fetch_abstract, fetch_full_text
+from src.services.screening_rubric import render_stage_bar_markdown
 
 logger = logging.getLogger(__name__)
 

@@ -484,7 +484,7 @@ def test_the_bot_module_imports_no_transport():
 
 def test_the_bot_module_stays_free_of_web_tier_rubric_modules():
     """``review_bot`` runs on the WORKER, which has no Docker socket and no
-    reason to load web-tier modules. ``blackbird_rubric`` in particular reads
+    reason to load web-tier modules. ``screening_rubric`` in particular reads
     ``prompts/rubric/blackbird-rubric.toml`` at IMPORT time and fails fast
     (``RubricError``) if it is missing or invalid — an accidental import here
     would tie the worker's boot to that file's presence/validity for no
@@ -500,7 +500,7 @@ def test_the_bot_module_stays_free_of_web_tier_rubric_modules():
         n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module
     }
     for banned in (
-        "blackbird_rubric", "rubric_revisions", "assessment_detail", "assessment_reviews",
+        "screening_rubric", "rubric_revisions", "assessment_detail", "assessment_reviews",
     ):
         assert not any(banned in m for m in mods), mods
 

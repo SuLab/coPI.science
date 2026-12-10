@@ -1,6 +1,6 @@
 """prompt_set_stamp: the declared version + content hash of a role's prompt set.
 
-Mirrors the rubric's pattern (blackbird_rubric.py: [meta].version +
+Mirrors the rubric's pattern (screening_rubric.py: [meta].version +
 sha256[:12] of the bytes): the version is a human declaration, the hash is the
 drift alarm that catches an edit nobody bumped the version for.
 """

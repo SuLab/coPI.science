@@ -9,7 +9,7 @@ are write-time facts and stay untouched).
 
 The live document is never duplicated here: its view is derived from
 load_rubric() so the two cannot drift. Loaded once at import, fail-fast on an
-invalid document, exactly like blackbird_rubric.
+invalid document, exactly like screening_rubric.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 
 REVISIONS_PATH = Path("prompts/rubric/revisions.toml")
 

@@ -1050,7 +1050,7 @@ def required_domains_for(
     Derived rather than self-reported on purpose: a hub that skipped Chemistry
     must not also get to declare Chemistry unnecessary.
 
-    ``band`` is the COMPUTED band (``blackbird_rubric.band`` over
+    ``band`` is the COMPUTED band (``screening_rubric.band`` over
     ``weighted_score``), and it participates in the gate alongside the verdict's
     own ``recommendation`` — see ``panel_is_owed`` for why one field was not
     enough. It is optional because every pre-existing caller predates it and

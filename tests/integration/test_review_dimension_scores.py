@@ -10,7 +10,7 @@ from sqlalchemy import select
 from src.models import USER_ROLE_REVIEWER, AssessmentReview
 from src.services import assessment_reviews as assessment_reviews_module
 from src.services.assessment_reviews import edit_feedback, submit_feedback
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     RUBRIC_CONTENT_HASH,
     RUBRIC_VERSION,
     load_rubric,

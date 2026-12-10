@@ -58,7 +58,7 @@ from src.models import (
     SimulationRun,
     ThreadDecision,
 )
-from src.services.blackbird_rubric import RUBRIC_WEIGHTS
+from src.services.screening_rubric import RUBRIC_WEIGHTS
 from tests.fakes import FakeSlackClient
 
 pytestmark = pytest.mark.integration

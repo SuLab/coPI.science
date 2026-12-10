@@ -1,11 +1,11 @@
-"""Verbatim copy of blackbird_rubric.parse_rubric at PHASE_BASE (Task 30), renamed
+"""Verbatim copy of screening_rubric.parse_rubric at PHASE_BASE (Task 30), renamed
 `frozen_parse_rubric`. It imports the module's unchanged helpers; only the function
 body is frozen. Never edit this file except to re-point an import that moved."""
 import hashlib
 import tomllib
 from pathlib import Path
 
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     _EXPECTED_DIMENSION_COUNT,
     _REQUIRED_GATING_KEYS,
     Rubric,

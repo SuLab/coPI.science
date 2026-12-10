@@ -23,10 +23,10 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
-from src.services.blackbird_rubric import _REQUIRED_GATING_KEYS, Rubric
+from src.services.screening_rubric import _REQUIRED_GATING_KEYS, Rubric
 
 #: The rubric's three structural gating keys, in its order (every parsed rubric has exactly
-#: these; ``blackbird_rubric._parse_gating``).
+#: these; ``screening_rubric._parse_gating``).
 GATING_KEYS: tuple[str, ...] = tuple(_REQUIRED_GATING_KEYS)
 #: The three dimensions S4 scores (§7.5).
 TRIAGE_DIMENSION_KEYS = (

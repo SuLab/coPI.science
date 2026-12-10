@@ -39,12 +39,12 @@ pages' "Assigned"/"Reviewed by" columns and approval-status chip — see its
 own docstring for why it is exactly three ``IN``-clause queries plus a
 Python fold, never a ``DISTINCT ON``.
 
-``blackbird_rubric`` is imported here for dimension-key validation. That is
+``screening_rubric`` is imported here for dimension-key validation. That is
 safe because this module is web-tier only — it is imported by
 ``src/routers/reviews.py``, ``src/routers/manager.py`` and
 ``src/services/directory.py`` and by nothing the worker loads.
 ``src/services/review_bot.py``, which DOES run on the worker,
-must stay free of ``blackbird_rubric``/``rubric_revisions``/``assessment_detail``/
+must stay free of ``screening_rubric``/``rubric_revisions``/``assessment_detail``/
 ``assessment_reviews``; see
 ``tests/unit/test_review_bot.py::test_the_bot_module_stays_free_of_web_tier_rubric_modules``,
 an AST import scan in the same idiom as that file's
@@ -72,7 +72,7 @@ from src.models import (
 )
 from src.models.job import INTERACTIVE_PRIORITY
 from src.services.advisory_locks import entity_key_sql
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     RUBRIC_CONTENT_HASH,
     RUBRIC_VERSION,
     load_rubric,

@@ -5,7 +5,7 @@ import pytest
 
 from src.models import OpportunityAssessment
 from src.services.assessment_detail import build_assessment_detail
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from tests import factories
 
 pytestmark = pytest.mark.integration

@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from src.agent.main import _open_fresh_run
 from src.models import SimulationRun
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
 pytestmark = pytest.mark.integration
 

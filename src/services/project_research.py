@@ -87,7 +87,6 @@ from src.models.hub_project import (
 from src.services import llm, profile_export, project_search
 from src.services.assessment_chat import FALLBACK_BETA, SPEND_RESERVE_USD, entries_cost
 from src.services.assessment_chat_stream import served_by, usage_entries
-from src.services.blackbird_rubric import load_rubric
 from src.services.json_extract import extract_json
 from src.services.llm_pricing import PRICES, cost_for_tokens
 from src.services.project_plan import (
@@ -107,6 +106,7 @@ from src.services.project_plan import (
     resolve_source,
 )
 from src.services.runs import live_projects_run_id
+from src.services.screening_rubric import load_rubric
 from src.services.trajectory_generation import _api_error_code, _in_flight_entry, _is_transient
 
 logger = logging.getLogger(__name__)

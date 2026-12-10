@@ -19,13 +19,13 @@ from src.models import (
     SpecialistConsult,
 )
 from src.services import assessment_detail as ad
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from src.services.rubric_revisions import (
     PROVENANCE_ARCHIVED,
     PROVENANCE_LIVE,
     PROVENANCE_UNKNOWN,
     PROVENANCE_UNSTAMPED,
 )
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, load_rubric
 from tests import factories
 from tests.characterization.freeze.fixtures import seed_frozen_interview
 from tests.unit import _frozen_assessment_detail as frozen

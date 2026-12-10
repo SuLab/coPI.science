@@ -1,7 +1,7 @@
 """Rubric-document <-> prompts <-> specialists sync.
 
 The rubric CONTENT lives in one place — ``prompts/rubric/blackbird-rubric.toml``,
-loaded by ``src/services/blackbird_rubric.py`` — and reaches the scouting hub by
+loaded by ``src/services/screening_rubric.py`` — and reaches the scouting hub by
 being rendered into the ``{rubric}`` placeholder of
 ``prompts/roles/scout_hub/agent-system.md``. Three things outside that document
 still restate parts of it and can therefore drift out of sync with it silently:
@@ -38,7 +38,7 @@ import pytest
 
 from src.agent.agent import Agent
 from src.agent.specialists import SPECIALIST_DOMAINS, persona_path
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     BANDING,
     RUBRIC_WEIGHTS,
     load_rubric,

@@ -110,7 +110,6 @@ from src.models.assessment_chat import CHAT_TIER_STAFF
 from src.services import assessment_chat as chat
 from src.services import grant_sections, llm, patents, profile_export, profile_pipeline
 from src.services.assessment_headline import render_assessment_headline
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.build_info import BuildInfo
 from src.services.grant_sections import GrantLine, GrantSections
 from src.services.jhu_rules import set_tenure_start
@@ -118,6 +117,7 @@ from src.services.llm import set_call_log_callback
 from src.services.patents import PriorArtResult
 from src.services.profile_pipeline import _build_synthesis_context
 from src.services.review_bot import execute_review_analysis
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from tests import factories
 from tests.characterization.freeze.capture import (
     CallbackRecorder,

@@ -673,7 +673,7 @@ ship with it. The guarded procedure itself is `docs/production-migration.md`.
 > restart, version bump included. `Agent._load_prompt` → `_load_file` does a
 > `read_text()` **per use**, and `prompt_set_stamp` re-reads `role.toml` the
 > same way. **`prompts/rubric/blackbird-rubric.toml` is the exception** and
-> still needs a process restart — `src/services/blackbird_rubric.py` parses
+> still needs a process restart — `src/services/screening_rubric.py` parses
 > it ONCE at import (`_RUBRIC = parse_rubric(RUBRIC_PATH)` at module level),
 > which is what the "Editing the rubric takes effect on restart, not on
 > rebuild" box in `docs/operations/blackbird-hub.md` already says. Both statements are true; they are about

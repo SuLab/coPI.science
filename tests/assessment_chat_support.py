@@ -19,8 +19,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from src.models import OpportunityAssessment, SpecialistConsult
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.rubric_revisions import RevisionDimension, RubricRevisionView
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from tests import factories
 
 # ---------------------------------------------------------------------------

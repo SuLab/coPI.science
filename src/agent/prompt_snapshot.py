@@ -29,7 +29,7 @@ from src.agent import roles as _roles
 from src.agent import specialists as _specialists
 from src.agent.role_capabilities import ROLE_CAPABILITIES
 from src.agent.roles import PromptSetStamp, RoleSpec
-from src.services import blackbird_rubric as _rubric
+from src.services import screening_rubric as _rubric
 
 
 def _hash12(data: bytes) -> str:

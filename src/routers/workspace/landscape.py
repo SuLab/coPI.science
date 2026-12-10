@@ -29,8 +29,8 @@ from src.landscaping.criteria import load_criteria
 from src.landscaping.schema_check import schema_ready
 from src.models import User
 from src.services import landscape_view
-from src.services.blackbird_rubric import BANDING, load_rubric
 from src.services.landscape_reviews import EXPERT_RECOMMENDATIONS
+from src.services.screening_rubric import BANDING, load_rubric
 from src.services.web_permissions import is_staff
 from src.web.identity import identity_for
 from src.web.open_view import is_open_viewer

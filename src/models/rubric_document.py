@@ -4,7 +4,7 @@ Write-only in this program (spec §9.5, FA2-V4): `rubric_revisions` keeps resolv
 provenance from the live rubric, then `revisions.toml`, then unknown. Nothing reads
 this table yet; it exists so a future resolver has the exact bytes each stamp names.
 `content_hash` is the same `sha256[:12]` stamp rows carry
-(`blackbird_rubric.Rubric.content_hash`)."""
+(`screening_rubric.Rubric.content_hash`)."""
 from datetime import datetime
 
 from sqlalchemy import DateTime, String, Text, func

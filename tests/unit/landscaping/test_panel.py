@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 from src.landscaping import panel
-from src.services.blackbird_rubric import RUBRIC_PATH, parse_rubric, render_stage_bar_markdown
+from src.services.screening_rubric import RUBRIC_PATH, parse_rubric, render_stage_bar_markdown
 
 _ANSWER_BLOCK = re.compile(r"^```\n(.*?)^```$", re.M | re.S)
 

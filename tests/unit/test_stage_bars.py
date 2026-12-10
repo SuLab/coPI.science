@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from src.agent.specialists import SPECIALIST_DOMAINS
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     RubricError,
     load_rubric,
     parse_rubric,
@@ -62,7 +62,7 @@ def test_the_validator_rejects_an_unknown_source_for_any_domains_bar(
 
     It used to do the latter: read `load_rubric().stage_bars[domain].source` and
     assert each name was valid. That test could no longer FAIL. The identical
-    check now runs at import time (`blackbird_rubric.py`'s `valid_sources`
+    check now runs at import time (`screening_rubric.py`'s `valid_sources`
     loop), so a bad `source` raises while this module is being imported and the
     whole file errors at COLLECTION — never at the assert, and never naming the
     domain. Third brief-supplied negative test in this plan to pass or fail for

@@ -42,7 +42,7 @@ from src.models import (
     SimulationRun,
     SpecialistConsult,
 )
-from src.services.blackbird_rubric import (
+from src.services.screening_rubric import (
     RUBRIC_CONTENT_HASH,
     RUBRIC_VERSION,
     RUBRIC_WEIGHTS,

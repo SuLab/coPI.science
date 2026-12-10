@@ -444,7 +444,7 @@ async def test_dimension_rows_use_the_live_revision_when_unstamped(db_session):
     """An unstamped row (no rubric_version/rubric_content_hash) is read
     against the LIVE document, exactly like the detail page's unstamped
     fallback."""
-    from src.services.blackbird_rubric import RUBRIC_VERSION
+    from src.services.screening_rubric import RUBRIC_VERSION
 
     run = await factories.make_simulation_run(db_session)
     db_session.add(OpportunityAssessment(

@@ -22,7 +22,6 @@ from src.services.assessment_detail import (
     STRENGTH_THRESHOLD_FRACTION,
     derive_strengths_and_risks,
 )
-from src.services.blackbird_rubric import load_rubric
 from src.services.rubric_revisions import (
     PROVENANCE_LIVE,
     PROVENANCE_UNKNOWN,
@@ -31,6 +30,7 @@ from src.services.rubric_revisions import (
     RubricRevisionView,
     live_revision_view,
 )
+from src.services.screening_rubric import load_rubric
 
 
 def _revision(scale_max: int = 5) -> RubricRevisionView:

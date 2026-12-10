@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from src.models import USER_ROLE_ADMIN, SimulationProcessStatus
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH
 from tests import factories
 from tests.integration.test_manager_access import auth_headers
 

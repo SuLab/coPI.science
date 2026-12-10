@@ -171,7 +171,7 @@ class OpportunityAssessment(Base):
     recommendation: Mapped[str | None] = mapped_column(String(30), nullable=True)
     confidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
-    # Computed by src/services/blackbird_rubric.py, NOT taken from the model.
+    # Computed by src/services/screening_rubric.py, NOT taken from the model.
     weighted_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     band: Mapped[str | None] = mapped_column(String(20), nullable=True)
 

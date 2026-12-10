@@ -3,7 +3,7 @@ import pytest
 from src.agent import prompt_snapshot as ps
 from src.agent import roles, specialists
 from src.agent.agent import Agent
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 
 
 @pytest.fixture

@@ -198,7 +198,7 @@ async def wording_check(db: AsyncSession) -> int:
     read is reported and counts as a failure."""
     from src.landscaping import wording
     from src.models.landscape import LandscapeEpoch
-    from src.services.blackbird_rubric import RUBRIC_PATH, load_rubric
+    from src.services.screening_rubric import RUBRIC_PATH, load_rubric
     rubric = load_rubric()
     print(f"rubric {RUBRIC_PATH}: version {rubric.version}, content hash {rubric.content_hash}")
     found = wording.violations()

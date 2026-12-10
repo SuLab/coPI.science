@@ -146,7 +146,7 @@ async def _interview(s, *, run, subject: str, channel: str, pitch: str, reply: s
     consults, and the stored verdict; ``verdict`` sets assessment columns. Modelled on
     tests/assessment_chat_support.py::seed_interview with demo text."""
     from src.models import OpportunityAssessment, SpecialistConsult
-    from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
+    from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
     from tests import factories
 
     base = time.time() - 7200
@@ -186,7 +186,7 @@ async def _interview(s, *, run, subject: str, channel: str, pitch: str, reply: s
 
 def _scored(scores: dict[str, int]) -> dict:
     """The score columns for ``scores``: the weighted score and band the app computes."""
-    from src.services.blackbird_rubric import band, weighted_score
+    from src.services.screening_rubric import band, weighted_score
 
     value = weighted_score(scores)
     banded = band(value)
@@ -395,7 +395,7 @@ async def _seed_run(s, users: dict, *, now: datetime) -> dict:
         PromptChangeSuggestion,
     )
     from src.services.assessment_detail import KEY_POINT_GROUPS
-    from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, RUBRIC_WEIGHTS
     from tests import factories
 
     gates = list(tomllib.loads(Path("prompts/rubric/blackbird-rubric.toml").read_text())["gating"])
@@ -638,7 +638,7 @@ async def _seed_landscape(s, *, now: datetime) -> dict:
         LandscapeReviewBatchItem,
     )
     from src.services.assessment_detail import KEY_POINT_GROUPS
-    from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, RUBRIC_WEIGHTS
+    from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION, RUBRIC_WEIGHTS
 
     dims = list(RUBRIC_WEIGHTS)
     gates = list(tomllib.loads(Path("prompts/rubric/blackbird-rubric.toml").read_text())["gating"])

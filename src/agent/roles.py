@@ -189,7 +189,7 @@ ROLE_PROMPT_FILES: dict[str, tuple[str, ...]] = {
 class PromptSetStamp:
     """Declared version + computed content hash of one role's prompt set.
 
-    Same pattern as the rubric (src/services/blackbird_rubric.py): the version
+    Same pattern as the rubric (src/services/screening_rubric.py): the version
     is what a human declared in role.toml, the sha256[:12] hash is what the
     files actually contain — a hash change without a version bump means an
     edit nobody recorded.

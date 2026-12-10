@@ -2,7 +2,7 @@
 (spec §7.7 step 8, D12).
 
 A persona is landscaping's own file, ``prompts/landscaping/specialists/<domain>.md``, with
-``{stage_bar}`` replaced by ``blackbird_rubric.render_stage_bar_markdown(domain)``, as
+``{stage_bar}`` replaced by ``screening_rubric.render_stage_bar_markdown(domain)``, as
 ``src/agent/tools.py::_load_persona_text`` composes the scouting hub's. The files began as
 copies of ``prompts/specialists/`` and name no funder
 (``tests/unit/landscaping/test_panel.py`` holds their JSON answer block to the hub's and pins
@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from src.agent.prompt_safety import delimit
-from src.services.blackbird_rubric import render_stage_bar_markdown
+from src.services.screening_rubric import render_stage_bar_markdown
 
 #: CWD-relative, like the prompt set's own directory (``prompt_set.PROMPT_DIR``).
 PERSONA_DIR = Path("prompts/landscaping/specialists")

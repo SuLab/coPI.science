@@ -35,7 +35,7 @@ from src.models.landscape import (
 )
 from src.services import project_search, simulation_control
 from src.services.advisory_locks import ENGINE_LOCK_KEY
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 from tests.unit.landscaping.test_llm_client import _resolve
 
 pytestmark = pytest.mark.integration

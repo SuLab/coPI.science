@@ -17,8 +17,8 @@ from src.agent.run_marker import (
     render_run_start_announcement,
 )
 from src.models import SimulationRun
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.rubric_documents import record_loaded_rubric
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
 if TYPE_CHECKING:
     from src.agent.engine.channel_directory import ChannelDirectory

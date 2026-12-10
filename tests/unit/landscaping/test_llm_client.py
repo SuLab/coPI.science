@@ -17,7 +17,7 @@ from src.landscaping.llm_client import (
 )
 from src.landscaping.schemas import stage_schema
 from src.services import llm
-from src.services.blackbird_rubric import load_rubric
+from src.services.screening_rubric import load_rubric
 from tests.fakes import FakeAnthropic, text_response
 
 EFFORT = {

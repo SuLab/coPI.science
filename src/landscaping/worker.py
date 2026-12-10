@@ -92,7 +92,7 @@ from src.landscaping.batches import BatchOutcome, FallbackAdapter
 from src.landscaping.criteria import load_criteria
 from src.landscaping.eval import bakeoff, regression, reject_audit
 from src.landscaping.evidence import mondo
-from src.landscaping.prompt_set import load_blackbird_extracts, load_prompt_set
+from src.landscaping.prompt_set import load_extracts, load_prompt_set
 from src.landscaping.s9_switch import final_enabled
 from src.landscaping.schema_check import schema_ready
 from src.landscaping.stages import cut as cut_stage
@@ -129,8 +129,8 @@ from src.models.landscape import (
 )
 from src.services import pubmed
 from src.services.advisory_locks import LANDSCAPE_WORKER_LOCK_KEY, SessionAdvisoryLock
-from src.services.blackbird_rubric import load_rubric
 from src.services.job_queue import job_error_text
+from src.services.screening_rubric import load_rubric
 
 logger = logging.getLogger(__name__)
 
@@ -318,7 +318,7 @@ def validate_inputs() -> None:
     personas, each with its own validation; ``WorkerStartRefused`` on the first error (§12.2)."""
     try:
         load_rubric()
-        load_blackbird_extracts()
+        load_extracts()
         load_prompt_set()
         load_criteria()
         for domain in panel.PANEL_CHEMISTRY:

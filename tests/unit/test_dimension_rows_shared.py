@@ -7,8 +7,8 @@ import pytest
 
 from src.services import directory
 from src.services.assessment_detail import build_dimension_rows
-from src.services.blackbird_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 from src.services.rubric_revisions import resolve_revision
+from src.services.screening_rubric import RUBRIC_CONTENT_HASH, RUBRIC_VERSION
 
 _ROWS = [
     SimpleNamespace(

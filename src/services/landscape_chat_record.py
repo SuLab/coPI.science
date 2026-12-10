@@ -72,8 +72,8 @@ from src.services.assessment_chat_record import (
     tier_for,
     url_tokens_in,
 )
-from src.services.blackbird_rubric import Rubric
 from src.services.landscape_quotes import full_text_quotes
+from src.services.screening_rubric import Rubric
 
 DOC_VERDICT = "verdict"
 DOC_EVIDENCE = "evidence"

@@ -12,7 +12,7 @@ docs/plans/2026-08-27-rubric-v3-consolidation.md) that is SIX single-scale dimen
 the 13-dimension dual-scale (investment/incubation) machinery, the standalone
 target-level checklist, and the stage-selected scoring are all gone, and the operator
 directed that no legacy-verdict compatibility be kept: pre-v3 rows are not carried over,
-and the read paths render every row against the live document. `src/services/blackbird_rubric.py` loads it once at import (fail-fast on an
+and the read paths render every row against the live document. `src/services/screening_rubric.py` loads it once at import (fail-fast on an
 invalid document) and renders it into the `{rubric}` placeholder of
 `prompts/roles/scout_hub/agent-system.md` at prompt-composition time, so the prompt the
 hub reads and the score the code computes cannot drift apart. The `<assessment_json>`
@@ -31,8 +31,8 @@ still fires at most one pending job, not one per feedback row. The job runs on
 the **worker**, which now bind-mounts `./prompts` read-only for exactly this
 purpose and reads the prompt files as plain data through the dependency-free
 `src/services/interview_transcript.py` loader — it deliberately never imports
-`blackbird_rubric.py` (see that module's comment, and the import probe in
-`tests/`). The worker *process* does load `blackbird_rubric` and `rubric_revisions`, through
+`screening_rubric.py` (see that module's comment, and the import probe in
+`tests/`). The worker *process* does load `screening_rubric` and `rubric_revisions`, through
 `src/services/assessment_chat.py`, which both the chat-suggestions generator and (since
 2026-10-19) the interview-trajectory generator import; measured 2026-10-19, it already did
 before the trajectory generator existed. So a malformed rubric document stops the worker,
@@ -253,7 +253,7 @@ longer a per-deploy chore) — the diff is recorded in
 `docs/audits/2026-08-20-rubric-extraction/blackbird-private-diff.md`. Its one substantive
 delta was a fourth **`baltimore_commitment`** gating criterion, deliberately absent from
 the tracked rubric: the three gating keys are structural (the sidecar's JSON keys and the
-`opportunity_assessments.gating` keys), and `blackbird_rubric.py`'s validator rejects a
+`opportunity_assessments.gating` keys), and `screening_rubric.py`'s validator rejects a
 fourth outright. (Since 2026-08-24 / rubric v2.1.0 the third key is
 `translational_potential`, not `fto_achievable` — FTO was demoted from gate to diligence —
 and since v3.0.0 / 2026-08-27 the second key is `credible_science`, not
@@ -384,7 +384,7 @@ and since v3.0.0 / 2026-08-27 the second key is `credible_science`, not
 > (`docs/operations/host-and-simulation.md`, "How a run ends").
 
 - **`weighted_score` is computed**, never taken from the model:
-  `src/services/blackbird_rubric.py`. `recommendation` (which may be
+  `src/services/screening_rubric.py`. `recommendation` (which may be
   `route-to-incubation`) comes straight from the model's verdict and the computed `band`
   comes straight from `weighted_score` — they are separate columns on
   `opportunity_assessments` and neither is derived from the other.
