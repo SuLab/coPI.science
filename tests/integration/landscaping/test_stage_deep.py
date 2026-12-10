@@ -333,7 +333,7 @@ def _consult_persona(request: dict) -> str:
     """The persona a consult was sent with: its mid-conversation system message, before the
     domain question (D79)."""
     [system] = [m for m in request["messages"] if m["role"] == "system"]
-    return system["content"].split("\n\n## Question from Blackbird")[0]
+    return system["content"].split("\n\n## Question for the panel")[0]
 
 
 # --- tests --------------------------------------------------------------------------------------

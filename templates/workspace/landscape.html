@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "help/_link.html" import help_link %}
-{% block title %}Workspace — Landscape — Blackbird{% endblock %}
+{% block title %}{% if open_view_enabled() %}Landscape{% else %}Workspace — Landscape — Blackbird{% endif %}{% endblock %}
 {% block extra_head %}{% include "assessments/_head.html" %}{% endblock %}
 {% block content %}
 {# The Landscape page (spec §13.1). `batch` is landscape_view.batch_view (this week's batch
@@ -37,7 +37,7 @@
 {% endmacro %}
 <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-2">
     <h1 class="text-2xl font-bold text-gray-900">Landscape</h1>
-    {{ help_link(request, effective_user, 'landscape', 'list') }}
+    {% if not permissions.read_only %}{{ help_link(request, effective_user, 'landscape', 'list') }}{% endif %}
 </div>
 <p class="text-sm text-gray-600 mb-2 max-w-[68ch]">Opportunities the pipeline found in research from Scripps Research, issued in a weekly batch. Read each card and record a quick decision: Pursue or Pass.</p>
 {% if not s9 %}<p class="landscape-rank-legend text-sm text-gray-500 mb-4 max-w-[68ch]">Cards are in pairwise-ranking order: the ideas kept in the cut were compared in pairs on their in-depth analyses, and a card's rank is the best of its ideas' positions (1 is the strongest). An idea not yet compared keeps its triage rank until it is.</p>{% endif %}
@@ -53,7 +53,8 @@
 
 {% if permissions.staff %}
 <nav class="landscape-views mb-4 flex flex-wrap items-center gap-2 border-b border-gray-200" aria-label="Landscape views">
-    <a href="{{ page_url(request, 'workspace_landscape', query=[('cards', cards_q)]) }}"{% if selected_view == 'batch' %} aria-current="page" class="border-b-2 border-indigo-600 px-3 py-2 text-sm font-semibold text-indigo-700"{% else %} class="px-3 py-2 text-sm text-gray-600 hover:text-gray-900"{% endif %}>This week's batch</a>
+    {# No batch tab on a read-only page: nobody reviews there, and a batch is part of the list. #}
+    {% if not permissions.read_only %}<a href="{{ page_url(request, 'workspace_landscape', query=[('cards', cards_q)]) }}"{% if selected_view == 'batch' %} aria-current="page" class="border-b-2 border-indigo-600 px-3 py-2 text-sm font-semibold text-indigo-700"{% else %} class="px-3 py-2 text-sm text-gray-600 hover:text-gray-900"{% endif %}>This week's batch</a>{% endif %}
     <a href="{{ page_url(request, 'workspace_landscape', query=[('view', 'current'), ('cards', cards_q)]) }}"{% if selected_view == 'current' %} aria-current="page" class="border-b-2 border-indigo-600 px-3 py-2 text-sm font-semibold text-indigo-700"{% else %} class="px-3 py-2 text-sm text-gray-600 hover:text-gray-900"{% endif %}>Current</a>
     <a href="{{ page_url(request, 'workspace_landscape', query=[('view', 'all'), ('cards', cards_q)]) }}"{% if selected_view == 'all' %} aria-current="page" class="border-b-2 border-indigo-600 px-3 py-2 text-sm font-semibold text-indigo-700"{% else %} class="px-3 py-2 text-sm text-gray-600 hover:text-gray-900"{% endif %}>{{ 'All assessed' if s9 else 'All' }}</a>
     {% if not permissions.read_only %}<a href="{{ page_url(request, 'workspace_landscape_pipeline') }}" class="ml-auto px-3 py-2 text-sm text-indigo-700 hover:underline">Pipeline</a>{% endif %}
@@ -77,7 +78,7 @@
 {% set lab_q = lists.lab or none %}
 <section class="landscape-list">
     <h2 class="text-lg font-semibold text-gray-900 mb-1">{{ 'Current' if lists.view == 'current' else ('All assessed' if s9 else 'All') }}</h2>
-    {% if lists.cut %}<p class="landscape-cut text-sm text-gray-600 mb-2">{{ lists.cut.k }} idea{{ '' if lists.cut.k == 1 else 's' }} kept of {{ lists.cut.n }}{% if lists.cut.opportunities is not none %}, grouped into {{ lists.cut.opportunities }} opportunit{{ 'y' if lists.cut.opportunities == 1 else 'ies' }}{% endif %}.{% if lists.cut.completed_at %} Cut completed {{ lists.cut.completed_at | ts }}.{% endif %}</p>{% endif %}
+    {% if lists.cut %}<p class="landscape-cut text-sm text-gray-600 mb-2">{{ lists.cut.k }} idea{{ '' if lists.cut.k == 1 else 's' }} kept of {{ lists.cut.n }}{% if lists.cut.opportunities is not none %}, grouped into {{ lists.cut.opportunities }} opportunit{{ 'y' if lists.cut.opportunities == 1 else 'ies' }}{% endif %}.{% if lists.cut.completed_at %} Cut completed {{ lists.cut.completed_at | ts }}.{% endif %}{% if lists.cut.unshown %}{% set missing = lists.cut.unshown | sum(attribute='count') %} <span class="landscape-cut-unshown">{{ missing }} kept idea{{ ' is' if missing == 1 else 's are' }} on no card, because only an idea whose in-depth analysis had passed when the cut was grouped is shown ({% for u in lists.cut.unshown %}{{ u.count }} {{ {'passed': 'passed since'}.get(u.status, (u.status or 'not analysed yet') | replace(':', ': ') | replace('_', ' ')) }}{{ ', ' if not loop.last }}{% endfor %}).</span>{% endif %}</p>{% endif %}
     {% if s9 and lists.tiles %}
     {{ tiles_grid(lists.tiles) }}
     <p class="text-xs text-gray-600 mb-4">Counts cover the whole list, whatever the tab and lab.</p>

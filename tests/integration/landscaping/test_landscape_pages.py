@@ -8,7 +8,7 @@ are shared with ``test_landscape_projection.py``.
 """
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from html.parser import HTMLParser
 from types import SimpleNamespace
 
@@ -20,9 +20,11 @@ from src.models.landscape import (
     LandscapeAssessment,
     LandscapeConsult,
     LandscapeCut,
+    LandscapeDeep,
     LandscapeDocument,
     LandscapeEpoch,
     LandscapeExpertJudgment,
+    LandscapeIdea,
     LandscapeOpportunityVersion,
     LandscapeRejectAudit,
     LandscapeReviewBatch,
@@ -561,6 +563,83 @@ async def test_pipeline_cut_sentence(client, db_session):
     assert re.search(r"Latest cut: 40 ideas ranked, 12 kept, 1 opportunit", pipeline)
     listed = _plain((await _get(client, manager, f"{_LIST}?view=current")).text)
     assert re.search(r"12 ideas kept of 40, grouped into 1 opportunit", listed)
+
+
+async def test_kept_ideas_on_no_card_are_counted_with_their_status(client, db_session):
+    """S8 groups only kept ideas with a passed S6 record, so the list says how many kept ideas
+    are on none of the cut's cards and why, by each one's newest S6 status. An idea beyond K is
+    not counted; one that passed only after the cut was grouped is, as "passed since"."""
+    opportunity_id = await seed_landscape_opportunity(db_session)
+    cut = await seed_cut(db_session, opportunity_id)
+    members = (await db_session.scalars(
+        select(LandscapeIdea).where(LandscapeIdea.epoch_id == cut.epoch_id)
+        .order_by(LandscapeIdea.idea_key)
+    )).all()
+    assert len(members) == 2
+    now = datetime.now(UTC)
+
+    def idea(tag: str) -> LandscapeIdea:
+        return LandscapeIdea(id=uuid.uuid4(), epoch_id=cut.epoch_id, idea_type="biology",
+                             idea_key=f"biology;cut-{tag};cut-disease", version_hash="v1")
+
+    def deep(of: LandscapeIdea, status: str, age_minutes: int, version: str = "v1") -> LandscapeDeep:
+        # One record per idea version (uq_landscape_deep_idea_version_epoch).
+        return LandscapeDeep(id=uuid.uuid4(), idea_id=of.id, idea_version=version,
+                             epoch_id=cut.epoch_id, status=status,
+                             created_at=now - timedelta(minutes=age_minutes))
+
+    truncated, refused_then_truncated, gated, unanalysed, repaired, beyond_k = (
+        idea(tag) for tag in ("truncated", "retried", "gated", "unanalysed", "repaired", "beyond")
+    )
+    db_session.add_all([truncated, refused_then_truncated, gated, unanalysed, repaired, beyond_k])
+    await db_session.flush()
+    db_session.add_all([
+        deep(truncated, "failed:truncated", 5),
+        deep(refused_then_truncated, "refused", 9, "v0"),
+        deep(refused_then_truncated, "failed:truncated", 1),
+        deep(gated, "excluded:deep_gate", 5),
+        # Passed, but on none of this cut's cards: S8 grouped before it did.
+        deep(repaired, "done", 9, "v0"), deep(repaired, "failed:truncated", 1),
+        deep(beyond_k, "failed:truncated", 5),
+    ])
+    cut.ordered_idea_ids = [str(i.id) for i in (
+        *members, truncated, refused_then_truncated, gated, unanalysed, repaired, beyond_k)]
+    cut.k = 7
+    await db_session.flush()
+
+    assert await landscape_view._cut_unshown(db_session, cut) == [
+        {"status": "excluded:deep_gate", "count": 1},
+        {"status": "failed:truncated", "count": 2},
+        {"status": "passed", "count": 1},
+        {"status": None, "count": 1},
+    ]
+    manager = await factories.make_user(db_session, user_role=USER_ROLE_MANAGER)
+    listed = _plain((await _get(client, manager, f"{_LIST}?view=current")).text)
+    assert ("5 kept ideas are on no card, because only an idea whose in-depth analysis had passed "
+            "when the cut was grouped is shown (1 excluded: deep gate, 2 failed: truncated, "
+            "1 passed since, 1 not analysed yet).") in listed
+
+    # Before S8 has grouped the cut, the cards on the page are an earlier cut's: no count.
+    version = await db_session.scalar(select(LandscapeOpportunityVersion).where(
+        LandscapeOpportunityVersion.opportunity_id == opportunity_id
+    ))
+    version.cut_id = None
+    await db_session.flush()
+    assert await landscape_view._cut_unshown(db_session, cut) == []
+
+
+async def test_no_note_when_every_kept_idea_is_on_a_card(client, db_session):
+    opportunity_id = await seed_landscape_opportunity(db_session)
+    cut = await seed_cut(db_session, opportunity_id)
+    members = (await db_session.scalars(
+        select(LandscapeIdea.id).where(LandscapeIdea.epoch_id == cut.epoch_id)
+    )).all()
+    cut.ordered_idea_ids, cut.k = [str(i) for i in members], 2
+    await db_session.flush()
+    assert await landscape_view._cut_unshown(db_session, cut) == []
+    manager = await factories.make_user(db_session, user_role=USER_ROLE_MANAGER)
+    listed = (await _get(client, manager, f"{_LIST}?view=current")).text
+    assert "2 ideas kept of 40" in _plain(listed) and "on no card" not in listed
 
 
 async def test_pipeline_held_then_overridden(client, db_session):

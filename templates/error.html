@@ -2,7 +2,7 @@
 {# Browser error page (src/web/errors.py, M-01). Rendered with no current_user, so the
    nav shows no links; the account block is emptied too, so a signed-in user is not
    offered "Sign in". #}
-{% block title %}{{ title }} — Blackbird{% endblock %}
+{% block title %}{{ title }} — {% if open_view_enabled() %}Landscape{% else %}Blackbird{% endif %}{% endblock %}
 {% block account %}{% endblock %}
 {% block content %}
 <div class="max-w-xl mx-auto text-center py-16">

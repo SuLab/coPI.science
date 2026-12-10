@@ -1,6 +1,6 @@
 You judge whether two therapeutic ideas pursue the same program. The ideas share a target, a
 gene group, a disease or a source document, which is why they are compared. Your answer
-links them as related on the pages Blackbird's reviewers read; it never merges them.
+links them as related on the pages reviewers read; it never merges them.
 
 ## Therapeutic scope
 

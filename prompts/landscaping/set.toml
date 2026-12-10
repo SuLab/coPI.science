@@ -1,15 +1,18 @@
 # Written by `python -m src.landscaping.prompt_set --stamp <version>`; do not edit
 # by hand. [files] holds the sha256 of every other file in this directory.
-version = "1.2.0"
+version = "1.3.0"
 
 [files]
-"chat.md" = "64d4ce8dd5d3ce4b29fcff6e2000f428e09b2640d448964424875194fedba1eb"
-"cluster_label.md" = "b05e376fbc883c5dc659b4f947a9187ebe2dc0a7a26b4da6d6c600e18058ee6b"
+"chat.md" = "02a71846034c305b3f3ab39725129c54f881be0a7ebf6d888ab01a0fbe98ead4"
+"cluster_label.md" = "dc9be999aebbb28faa6547bc35a6d974a5d5492531f893824c8f0fdcaed579c3"
+"contract.md" = "7066398c9c2d3832cfc9b2264b4bfe6f3d77a6cabd1207368afd3bcb86ae4703"
 "criteria.toml" = "f5cff6f897cef9e956de9eb7c9751c972e9637cde7aebb5dfd32fe0d88b45c5b"
-"deep.md" = "7d2ca40e6e1708090236ad6172116e3d950a3f6258677ed85f7577c352d45bd4"
-"extract.md" = "71639fe4c97d089c56640c341137fbcb98ec622de39c181f7efac4d88f91db25"
-"final.md" = "3013eec6dc68e399902cdfb2d882d660f2bcb369f3b03019f3e5bf73b293c1fa"
-"rerank.md" = "5f38f0ec033bb622b4ce43d2fd4897c3c7cd2701f2dee94ef1bc74e80dc7ea3f"
-"screen.md" = "8c731e4f72b267bfaef517e93e9475210ef1bfeacce411fb984053581184b289"
-"similarity.md" = "4a027bc057ad2f2244e8045918006827ed4f6012dbecaf1df542e7eb8d026897"
-"triage.md" = "b7677fc8faa9bdbb9b498ce4abc589a92cab09dbb76284b86348444f4cfb94f7"
+"deep.md" = "3a6d6069e8fadfed5442b2e7829f936eb3188dc9e71353f46e1be1b1a07401d8"
+"extract.md" = "89fef61a2f6f66356107e286cc06529069a0888230ff1548bb5ac47be4f2bd49"
+"final.md" = "4c49ee7d469a74e51fc01fd0bbd25524e2b4a14a880c5dddf92ac07a1c844a91"
+"practice.md" = "e6891aed6bb1f8f77bf4a35e8557ef865c35f2889669c5f8df3a9a73a2a93636"
+"rerank.md" = "fce333e806e4e7399bf6da7fafc4fc3dc87ba99d8c062a1a1e723e4d8beadd3c"
+"screen.md" = "c53c9948c8279092061b2930f162746a61dfcb2ca22ce731e9b5b39b91d3c068"
+"similarity.md" = "982a58323d7a3c6dfd4ad0a81decab704084c05e2ddc422ea31f38fe504dd110"
+"standards.md" = "b155f102659af48a5f427cf00ff67a7c84f43e62bbbc61659712d238190f95ca"
+"triage.md" = "9d4218cae2b869cdfd524a7777b0c2b32c891aeeb44ce7c51ef4e4d47e8cfa74"

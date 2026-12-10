@@ -1,4 +1,4 @@
-"""The landscaping prompt-set stamp and the BlackbirdBot extracts (spec §8.1-§8.2, D61).
+"""The landscaping prompt-set stamp and the appended extracts (spec §8.1-§8.2, D61).
 
 Prompt-set tests build temporary directories; none needs the shipped prompt texts.
 """
@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from src.landscaping import prompt_set
 from src.landscaping.criteria import CRITERIA_PATH, load_criteria
 from src.landscaping.prompt_set import (
+    EXTRACT_FILES,
     JUDGING_FILES,
+    PROMPT_DIR,
     PromptSetError,
     chat_prompt_matches,
     load_blackbird_extracts,
@@ -23,10 +24,6 @@ from src.landscaping.prompt_set import (
     system_prompt,
 )
 from src.services.blackbird_rubric import load_rubric, render_rubric_markdown
-
-SCOUT_HUB = Path("prompts/roles/scout_hub")
-AGENT_SYSTEM = SCOUT_HUB / "agent-system.md"
-PHASE4 = SCOUT_HUB / "phase4-thread-reply.md"
 
 STANDARDS_HEADING = "## Opportunity Assessment Quality Standards"
 PRACTICE_STARTS = ("**What this looks like in practice.**", "Or: an institution has chemical matter")
@@ -48,56 +45,72 @@ def _lines(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
-def test_headings_exist():
-    agent, phase4 = _lines(AGENT_SYSTEM), _lines(PHASE4)
-    assert STANDARDS_HEADING in agent
-    assert "{rubric}" in agent[agent.index(STANDARDS_HEADING):]
-    for start in PRACTICE_STARTS:
-        assert any(line.startswith(start) for line in agent), start
-    assert CONTRACT_HEADING in phase4
+def _extract_dir(root: Path) -> Path:
+    """A copy of the shipped extract files and the set record, to damage."""
+    d = root / "extracts"
+    d.mkdir()
+    for name in (*EXTRACT_FILES, "set.toml"):
+        shutil.copy(PROMPT_DIR / name, d / name)
+    return d
 
 
-def test_extracts_nonempty_and_verbatim():
+def test_extracts_are_the_landscaping_files_with_the_rubric_rendered_in():
     ex = load_blackbird_extracts()
-    agent = AGENT_SYSTEM.read_text(encoding="utf-8")
-    phase4 = PHASE4.read_text(encoding="utf-8")
+    standards = (PROMPT_DIR / "standards.md").read_text(encoding="utf-8")
 
     rubric_md = render_rubric_markdown()
     assert ex.standards.endswith(rubric_md)
     head = ex.standards[: -len(rubric_md)]
     assert head.startswith(STANDARDS_HEADING) and head.strip() != STANDARDS_HEADING
-    assert head in agent
+    assert standards == head + "{rubric}\n"
+    assert "{rubric}" not in ex.standards
 
     paragraphs = ex.practice.split("\n\n")
     assert [p[: len(s)] for p, s in zip(paragraphs, PRACTICE_STARTS, strict=True)] == list(PRACTICE_STARTS)
-    for para in paragraphs:
-        assert para in agent
+    assert ex.practice == (PROMPT_DIR / "practice.md").read_text(encoding="utf-8").rstrip()
 
     assert ex.contract.startswith(CONTRACT_HEADING) and ex.contract.strip() != CONTRACT_HEADING
-    assert ex.contract in phase4
+    assert ex.contract == (PROMPT_DIR / "contract.md").read_text(encoding="utf-8").rstrip()
 
-    role = tomllib.loads((SCOUT_HUB / "role.toml").read_text(encoding="utf-8"))
-    assert ex.scout_hub_version == role["version"]
-    assert re.fullmatch(r"[0-9a-f]{64}", ex.content_hash)
+    assert ex.scout_hub_version == load_prompt_set().version
+    assert ex.content_hash == hashlib.sha256(
+        "\n\n".join((ex.standards, ex.practice, ex.contract)).encode("utf-8")
+    ).hexdigest()
 
 
-@pytest.mark.parametrize(("file", "remove"), [
-    ("agent-system.md", STANDARDS_HEADING),
-    ("agent-system.md", "{rubric}"),
-    ("agent-system.md", PRACTICE_STARTS[0]),
-    ("agent-system.md", PRACTICE_STARTS[1]),
-    ("phase4-thread-reply.md", CONTRACT_HEADING),
-])
-def test_missing_heading_raises(tmp_path, monkeypatch, file, remove):
-    for name in ("agent-system.md", "phase4-thread-reply.md", "role.toml"):
-        shutil.copy(SCOUT_HUB / name, tmp_path / name)
-    target = tmp_path / file
-    text = target.read_text(encoding="utf-8")
-    assert remove in text
-    target.write_text(text.replace(remove, "removed"), encoding="utf-8")
-    monkeypatch.setattr(prompt_set, "_SCOUT_HUB_DIR", tmp_path)
+def test_extracts_render_the_rubric_they_are_given(tmp_path):
+    """The standards carry the rubric passed in, not the process's loaded one."""
+    from src.services.blackbird_rubric import RUBRIC_PATH, parse_rubric
+
+    other = tmp_path / "rubric.toml"
+    text = RUBRIC_PATH.read_text(encoding="utf-8")
+    assert text.count('title = "Credible science"') == 1
+    other.write_text(
+        text.replace('title = "Credible science"', 'title = "An invented gate title"'),
+        encoding="utf-8",
+    )
+    ex = load_blackbird_extracts(parse_rubric(other))
+    assert "An invented gate title" in ex.standards
+    assert "An invented gate title" not in load_blackbird_extracts().standards
+
+
+@pytest.mark.parametrize("damage", ["no standards", "no practice", "no contract",
+                                    "empty contract", "no rubric line", "no set record"])
+def test_a_missing_extract_input_raises(tmp_path, damage):
+    d = _extract_dir(tmp_path)
+    assert load_blackbird_extracts(dir=d) == load_blackbird_extracts()
+    if damage == "no rubric line":
+        text = (d / "standards.md").read_text(encoding="utf-8")
+        assert text.count("{rubric}") == 1
+        (d / "standards.md").write_text(text.replace("{rubric}", "removed"), encoding="utf-8")
+    elif damage == "empty contract":
+        (d / "contract.md").write_text("\n", encoding="utf-8")
+    else:
+        name = {"no standards": "standards.md", "no practice": "practice.md",
+                "no contract": "contract.md", "no set record": "set.toml"}[damage]
+        (d / name).unlink()
     with pytest.raises(PromptSetError):
-        load_blackbird_extracts()
+        load_blackbird_extracts(dir=d)
 
 
 def test_hash_without_restamp_raises(tmp_path):

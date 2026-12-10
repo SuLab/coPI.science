@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Blackbird — Review Platform{% endblock %}</title>
+    <title>{% block title %}{% if open_view_enabled() %}Landscape{% else %}Blackbird — Review Platform{% endif %}{% endblock %}</title>{# The open view (src/web/open_view.py) names no Blackbird: title, header and footer. #}
     <!-- Compiled Tailwind v3.4.19 (scripts/build_css.sh; spec §6.1). -->
     <link rel="stylesheet" href="/static/css/app.css">
     <style>
@@ -46,8 +46,8 @@
         <div class="flex flex-wrap justify-between min-h-16">
             <div class="flex items-center">
                 <a href="/" class="flex-shrink-0 flex items-center">
-                    <img src="/static/img/blackbird-laboratories.svg" alt="Blackbird Laboratories" width="46" height="32">
-                    <span class="ml-2 text-sm text-gray-500 hidden sm:block">Review Platform</span>
+                    {% if open_view_enabled() %}<span class="site-brand text-base font-semibold text-gray-900">Landscape</span>{% else %}<img src="/static/img/blackbird-laboratories.svg" alt="Blackbird Laboratories" width="46" height="32">
+                    <span class="ml-2 text-sm text-gray-500 hidden sm:block">Review Platform</span>{% endif %}
                 </a>
                 {# The open viewer (src/web/open_view.py) reaches the Landscape pages alone. #}
                 {% if current_user and not (permissions is defined and permissions.read_only) %}
@@ -183,7 +183,7 @@
 <footer class="border-t border-gray-200 mt-16">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <p class="text-center text-sm text-gray-600">
-            Blackbird Laboratories &mdash; Review Platform
+            {% if open_view_enabled() %}Landscape &mdash; read-only view{% else %}Blackbird Laboratories &mdash; Review Platform{% endif %}
         </p>
     </div>
 </footer>

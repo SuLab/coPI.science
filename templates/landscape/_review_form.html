@@ -30,14 +30,14 @@
     {% set s9 = landscape_final_enabled() %}
     <p class="review-rubric-instructions text-base leading-relaxed text-gray-600 max-w-[68ch]">
         {% if s9 %}Scores here rate the opportunity's own merit, not how well BlackbirdBot performed.
-        Review it against Blackbird's rubric{% if rubric.version %}
+        Review it against the rubric{% if rubric.version %}
         (<span class="font-mono">{{ rubric.version }}</span>){% endif %}: read the full rationale
         before scoring, since the brief at the top of this page is BlackbirdBot's own summary
         of it, not an independent account.{% else %}Scores here rate the opportunity's own merit.
-        Review it against Blackbird's rubric{% if rubric.version %}
+        Review it against the rubric{% if rubric.version %}
         (<span class="font-mono">{{ rubric.version }}</span>){% endif %}, reading the ideas' in-depth
         analyses below.{% endif %}{% if rubric.dimensions %} Score each rubric dimension
-        from {{ rubric.scale_min }} (weak) to {{ rubric.scale_max }} (strongly meets Blackbird's
+        from {{ rubric.scale_min }} (weak) to {{ rubric.scale_max }} (strongly meets the
         bar), and leave a dimension blank if you cannot judge it.{% endif %} The overall rating
         is required; the dimension scores are not. Use the comment to explain the rating{% if s9 %} and to
         flag anything the assessment got wrong{% endif %}.

@@ -475,6 +475,15 @@ class Settings(BaseSettings):
     # S9, the final assessment. Off on the Scripps test stack (owner decision 2026-11-24): no
     # S9 call is made and the pages rank opportunities by S7 alone (src/landscaping/s9_switch.py).
     landscape_final_enabled: bool = True
+    # The rubric document this process loads at import (src/services/blackbird_rubric.py).
+    # The Scripps test stack names prompts/rubric/scripps-rubric.toml, the same rubric with
+    # no funder-specific wording (docker-compose.scripps.yml sets it).
+    rubric_path: str = "prompts/rubric/blackbird-rubric.toml"
+    # The Scripps test stack: the landscaping worker gives no model work to an epoch whose
+    # stored judging inputs name the funder or a grant size (src/landscaping/wording.py), so
+    # an epoch written before the wording change makes no further call while its
+    # replacement is built. Off by default: production is unchanged.
+    landscape_wording_guard: bool = False
     landscape_sync_concurrency: int = 4
     landscape_running_stale_minutes: int = 30
     landscape_reject_audit_size: int = 100

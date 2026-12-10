@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -72,7 +72,7 @@ from src.landscaping import reports, review_batches
 from src.landscaping.intake import _parse_controls
 from src.landscaping.review_batches import decision_changed, viewer_cards
 from src.landscaping.s9_switch import final_enabled
-from src.landscaping.stages.opportunities import _passed_deep
+from src.landscaping.stages.opportunities import _PASSED, _passed_deep
 from src.landscaping.stages.rerank import card_order
 from src.landscaping.structured_lines import structured_line
 from src.landscaping.worker import picks_applied
@@ -1112,9 +1112,13 @@ async def _load_cards(
     wanted = {(epoch_of[o], key) for o, v in chosen.items() if v
               for key in v.member_idea_keys or []}
     idea_ids = await _idea_ids(db, wanted)
+    # Each idea once, as the detail page lists them (``_members``): two keys can resolve to
+    # one idea after a merge.
     members = {
-        o: [idea_ids[(epoch_of[o], k)] for k in (v.member_idea_keys or [])
-            if (epoch_of[o], k) in idea_ids]
+        o: list(dict.fromkeys(
+            idea_ids[(epoch_of[o], k)] for k in (v.member_idea_keys or [])
+            if (epoch_of[o], k) in idea_ids
+        ))
         if v else []
         for o, v in chosen.items()
     }
@@ -1344,7 +1348,7 @@ async def lists_view(
 
     Returns ``{"view": str, "tab": str, "assignment": "mine"|"all", "sort": str, "lab":
     str|None, "lab_options": [str], "tiles": tiles, "epoch": dict|None, "banner": str|None,
-    "cut": {"n", "k", "completed_at", "opportunities"}|None, "counts": {"unreviewed": int,
+    "cut": {"n", "k", "completed_at", "opportunities", "unshown"}|None, "counts": {"unreviewed": int,
     "reviewed": int, "all": int}, "cards": [card]}``, cards as ``_load_cards`` makes them."""
     if not is_staff(user):
         raise PermissionError("the landscape lists are for managers and admins (L48)")
@@ -1391,16 +1395,61 @@ async def _cut_opportunities(db: AsyncSession, cut_id: uuid.UUID) -> int:
     ) or 0
 
 
+async def _cut_unshown(db: AsyncSession, cut: LandscapeCut) -> list[dict]:
+    """The cut's kept ideas that are on none of its cards, as ``[{"status", "count"}]``.
+
+    S8 groups only the top K ideas with a passed S6 record (``stages.opportunities._members``),
+    so an idea whose in-depth analysis failed, was refused, was excluded at the deep gate or
+    has not run is left out without a trace on the cards. They are counted from the cards
+    themselves: the kept ideas that are members of no opportunity version S8 made for this cut.
+    ``status`` is the idea's newest S6 record's, ``"passed"`` when it has a passed record (S8
+    grouped before it passed, and the next cut picks it up) and None when it has none.
+    [] when every kept idea is on a card, and while S8 has not grouped the cut yet: until then
+    the cards on the page are an earlier cut's."""
+    kept = [uuid.UUID(str(i)) for i in (cut.ordered_idea_ids or [])[: cut.k]]
+    if not kept:
+        return []
+    V, D = LandscapeOpportunityVersion, LandscapeDeep
+    keys = {
+        key
+        for member_keys in (await db.scalars(
+            select(V.member_idea_keys).where(V.cut_id == cut.id, V.is_probe.is_(False))
+        )).all()
+        for key in member_keys or []
+    }
+    if not keys:
+        return []
+    on_cards = set((await _idea_ids(db, {(cut.epoch_id, key) for key in keys})).values())
+    missing = [idea_id for idea_id in kept if idea_id not in on_cards]
+    if not missing:
+        return []
+    rows = (await db.execute(
+        select(D.idea_id, D.status).where(D.epoch_id == cut.epoch_id, D.idea_id.in_(missing))
+        .order_by(D.created_at, D.id)
+    )).all()
+    passed = {idea_id for idea_id, status in rows if status in _PASSED}
+    newest = dict(rows)
+    counts = Counter(
+        "passed" if idea_id in passed else newest.get(idea_id) for idea_id in missing
+    )
+    return [
+        {"status": status, "count": count}
+        for status, count in sorted(counts.items(), key=lambda kv: (kv[0] is None, kv[0] or ""))
+    ]
+
+
 async def _cut_summary(db: AsyncSession, ep: _Epochs) -> dict | None:
-    """The active epoch's last complete cut: N, K, when it completed and how many
-    opportunities its ideas were grouped into (C7)."""
+    """The active epoch's last complete cut: N, K, when it completed, how many
+    opportunities its ideas were grouped into (C7) and which kept ideas are on no card
+    (``unshown``, ``_cut_unshown``)."""
     if ep.active_id is None:
         return None
     cut = await _last_complete_cut(db, ep.active_id)
     if cut is None:
         return None
     return {"n": cut.n, "k": cut.k, "completed_at": cut.completed_at,
-            "opportunities": await _cut_opportunities(db, cut.id)}
+            "opportunities": await _cut_opportunities(db, cut.id),
+            "unshown": await _cut_unshown(db, cut)}
 
 
 async def expert_view(db, user) -> dict:

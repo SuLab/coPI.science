@@ -11,10 +11,11 @@ from tests.unit.test_doc_prompt_sync import _FORBIDDEN
 PROMPT_DIR = Path(__file__).resolve().parents[3] / "prompts" / "landscaping"
 PROMPT_FILES = (*JUDGING_FILES, "chat.md")
 
-# Spec §8.2, verbatim: the frame every stage that reads BlackbirdBot extracts opens with.
+# Spec §8.2: the frame every stage that reads the appended extracts opens with (on this
+# branch it names no bot: "the appended text").
 FRAME = (
     "There is no interview, no PI and no lab agent here, and nothing is posted anywhere. Where "
-    "the BlackbirdBot text refers to them, read it as the published record in the dossier. From "
+    "the appended text refers to them, read it as the published record in the dossier. From "
     "Core Principle 6, keep its rule that `unconfirmed` is an honest, non-blocking record and that "
     "freedom-to-operate is never resolved by an empty search; its advice about asking a lab agent "
     "does not apply. From Core Principle 8, keep its definition of \"PI credibility\" as the record "

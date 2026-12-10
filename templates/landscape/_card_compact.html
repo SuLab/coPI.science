@@ -10,8 +10,9 @@
    The hiding is the read model's, as on the full card: on an undecided blind card the
    recommendation, confidence, score, band and flag counts arrive as None. No rank is shown
    (OD3), except with S9 off (`landscape_final_enabled()` false), where the card is its
-   label, its pairwise rank and its members' structured lines. Model-written text renders
-   autoescaped. #}
+   label, its pairwise rank and one row per member idea (`member_briefs`: its "Idea N"
+   number and structured line), the same members the full card shows. Model-written text
+   renders autoescaped. #}
 {% set s9 = landscape_final_enabled() %}
 {% set ls = list_state if list_state is defined and list_state else {} %}
 {% set ls_query = ls.items() | selectattr('1') | list %}
@@ -21,7 +22,14 @@
         <div class="min-w-0">
             <h3 class="landscape-card-title text-base font-semibold text-gray-900"><a href="{{ detail_href }}" class="text-indigo-700 hover:underline">{{ card.headline or card.label or 'Untitled opportunity' }}</a></h3>
             {% if card.show_label and card.label and card.headline %}<p class="landscape-card-label text-xs text-gray-500 mt-0.5">{{ card.label }}</p>{% endif %}
-            {% if card.lines %}<p class="landscape-lines mt-0.5 text-sm text-gray-600">{{ card.lines | join(' · ') }}</p>{% endif %}
+            {# One row per idea, never joined: a structured line is itself " · "-separated, so a
+               joined row would hide where one idea ends. With S9 off the rows are the members
+               the full card shows, in the same order and with the same "Idea N" numbers. #}
+            {% if card.member_briefs %}
+            <ul class="landscape-lines mt-0.5 space-y-0.5 text-sm text-gray-600">{% for m in card.member_briefs %}<li class="landscape-card-member-line">{% if card.member_briefs | length > 1 %}<span class="text-xs font-semibold uppercase tracking-wide text-gray-500">Idea {{ m.n }}</span> {% endif %}{{ m.structured_line or 'No one-line summary recorded.' }}</li>{% endfor %}</ul>
+            {% elif card.lines %}
+            <ul class="landscape-lines mt-0.5 space-y-0.5 text-sm text-gray-600">{% for line in card.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+            {% endif %}
         </div>
         <div class="shrink-0 text-sm sm:text-right">
             <div class="flex flex-wrap items-center gap-2 sm:justify-end">

@@ -46,9 +46,10 @@ import hashlib
 import logging
 import math
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from src.config import get_settings
 from src.services.bands import BANDS, band_for
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,14 @@ logger = logging.getLogger(__name__)
 # a transitive import would be easy to miss. A pure document edit needs a
 # restart of blackbird-app and agent, not an image rebuild; a document edit
 # that changes the SHAPE this module parses needs both, together.
-RUBRIC_PATH = Path("prompts/rubric/blackbird-rubric.toml")
+#
+# The path is the `rubric_path` setting (RUBRIC_PATH), read once here. Its default is
+# Blackbird's document; the Scripps landscaping stack names
+# prompts/rubric/scripps-rubric.toml instead.
+RUBRIC_PATH = Path(get_settings().rubric_path)
+
+#: The heading of the rendered rubric section when the document's [meta] gives no `title`.
+DEFAULT_RUBRIC_TITLE = "Blackbird's Screening Rubric"
 
 # How many dimensions the document must define. Deliberate friction: adding or
 # removing a dimension is a schema-level calibration change and must touch the
@@ -153,6 +161,10 @@ class Rubric:
     # The single global sentence prepended to every domain bar. Its own
     # StageBar so it carries a `source` and stays as auditable as the rest.
     stage_bar_global: StageBar
+    #: The heading of the rendered rubric section: the optional ``[meta].title``.
+    #: ``repr=False`` keeps it out of the reprs tests/fixtures/rubric_views_frozen.txt
+    #: pins, and ``compare=False`` out of ``__eq__``.
+    title: str = field(default=DEFAULT_RUBRIC_TITLE, repr=False, compare=False)
 
 
 def _require_str(value: object, where: str) -> str:
@@ -454,6 +466,10 @@ def parse_rubric_bytes(raw_bytes: bytes, source: str) -> Rubric:
         heuristic=_section_text("heuristic"),
         stage_bars=stage_bars,
         stage_bar_global=stage_bar_global,
+        title=(
+            _require_str(meta["title"], "[meta].title")
+            if "title" in meta else DEFAULT_RUBRIC_TITLE
+        ),
     )
 
 
@@ -614,8 +630,9 @@ def _format_threshold(value: float) -> str:
     return text[:-1] if text.endswith("0") else text
 
 
-def render_stage_bar_markdown(domain: str) -> str:
-    """The stage-bar section a specialist persona carries.
+def render_stage_bar_markdown(domain: str, rubric: Rubric | None = None) -> str:
+    """The stage-bar section a specialist persona carries, from ``rubric`` (the loaded
+    document when None).
 
     Fills the ``{stage_bar}`` placeholder in prompts/specialists/<domain>.md,
     exactly as ``render_rubric_markdown`` fills ``{rubric}`` for the hub — so
@@ -624,23 +641,26 @@ def render_stage_bar_markdown(domain: str) -> str:
     nothing: a silently bar-less persona is the defect this function exists to
     end.
     """
-    bar = _RUBRIC.stage_bars.get(domain)
+    r = rubric if rubric is not None else _RUBRIC
+    bar = r.stage_bars.get(domain)
     if bar is None:
         raise RubricError(f"rubric document: no stage_bar for domain {domain!r}")
     return "\n".join([
         "## The bar at this stage",
         "",
-        _RUBRIC.stage_bar_global.text,
+        r.stage_bar_global.text,
         "",
         bar.text,
         "",
-        f"(Source: {bar.source}, rubric {_RUBRIC.version} / "
-        f"{_RUBRIC.content_hash[:12]}.)",
+        f"(Source: {bar.source}, rubric {r.version} / "
+        f"{r.content_hash[:12]}.)",
     ])
 
 
-def render_rubric_markdown() -> str:
-    """The markdown rubric section the scouting hub's system prompt carries.
+def render_rubric_markdown(rubric: Rubric | None = None) -> str:
+    """The markdown rubric section the scouting hub's system prompt carries, from
+    ``rubric`` (the loaded document when None). Its heading is the document's
+    ``[meta].title``, ``DEFAULT_RUBRIC_TITLE`` when it gives none.
 
     Fills the ``{rubric}`` placeholder in prompts/roles/scout_hub/
     agent-system.md (see Agent._compose_system_prompt). Every number in the
@@ -651,9 +671,9 @@ def render_rubric_markdown() -> str:
     Dimensions with an ``evidence`` list get their own bullet block after the
     table — the evidence checklist, rendered under the dimension it scores.
     """
-    r = _RUBRIC
+    r = rubric if rubric is not None else _RUBRIC
     lines: list[str] = [
-        "## Blackbird's Screening Rubric",
+        f"## {r.title}",
         "",
         r.intro,
         "",

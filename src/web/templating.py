@@ -63,4 +63,9 @@ def make_templates() -> Jinja2Templates:
     from src.landscaping.s9_switch import final_enabled
 
     templates.env.globals["landscape_final_enabled"] = final_enabled
+    # Whether this deployment is the open view (src/web/open_view.py): its pages carry no
+    # Blackbird name or logo, in the header, the footer or a title.
+    from src.web.open_view import open_view_enabled
+
+    templates.env.globals["open_view_enabled"] = open_view_enabled
     return templates

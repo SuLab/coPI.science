@@ -107,7 +107,9 @@ Made by the designer (each can be overruled):
 - The rest of the app for Scripps: PI profiles, BlackbirdBot, interviews, projects, simulation.
 - Jupiter, UF Scripps, the tech-transfer feed, non-US sources.
 - Re-tuning prompts, criteria, the rubric or thresholds for Scripps. The point is to see how
-  the Hopkins-tuned pipeline does as it stands.
+  the Hopkins-tuned pipeline does as it stands. (Reversed for wording on 2026-12-10: §7 item
+  10 takes the funder's own terms out of the prompts and the rubric. Weights, thresholds and
+  criteria are still untuned.)
 
 **Anti-goals** — the run fails, however well the pages look, if:
 
@@ -279,6 +281,7 @@ change. No Word re-export is needed on this branch.
 
 The files under `prompts/landscaping/`, the rubric, the BlackbirdBot extracts and the specialist
 personas name no institution: they stay unchanged, and so does `prompts/landscaping/set.toml`.
+(They do name the funder; §7 item 10 changed them for that on 2026-12-10.)
 
 ### 6.3 The pilot covers the whole window (C2)
 
@@ -507,6 +510,51 @@ can therefore end somewhat over $100.
 
    The run's first cut was assessed by S9 before this decision; its 17 rows stay in the
    database, unread. The setting is on by default, so production is unchanged.
+10. **No funder wording (owner, 2026-12-10).** Nothing the pipeline sends a model names the
+    funder it was first built for, a funding vehicle or a grant size, and no page of the open
+    view carries that funder's name or logo.
+    - *Prompts.* The nine files of `prompts/landscaping/` are reworded in place (set 1.3.0).
+    - *Extracts and personas.* The quality standards, the practice paragraphs, the verdict
+      contract and the eight specialist personas are now landscaping's own files
+      (`prompts/landscaping/standards.md`, `practice.md`, `contract.md` and `specialists/`):
+      copies of the scouting hub's text with the funder's terms taken out. The hub's files are
+      frozen (owner, 2026-10-26) and are no longer read by landscaping.
+    - *Rubric.* `prompts/rubric/scripps-rubric.toml` is the rubric with the same keys, weights,
+      scale, thresholds and evidence lists and no funder wording. The stack loads it through
+      `RUBRIC_PATH`, which `docker-compose.scripps.yml` sets for both services;
+      `prompts/rubric/blackbird-rubric.toml` is unchanged, because the frozen golden masters
+      pin its rendered text.
+    - *The check.* `src/landscaping/wording.py` lists the lines that break the rule in the
+      instruction texts (system prompts, personas, panel questions, chat legends), both as a
+      new epoch would be built from the files and as each existing epoch stored them, since a
+      model call reads only its epoch's stored copy. `scripts/scripps_admin.py wording-check`
+      runs both in a container, and `tests/unit/landscaping/test_scripps_wording.py` the first
+      in CI.
+    - *The guard.* `LANDSCAPE_WORDING_GUARD` (set for the worker in
+      `docker-compose.scripps.yml`): an epoch whose stored inputs break the rule gets no model
+      work. The epoch made before this change therefore makes no further call; it serves the
+      pages until its replacement activates.
+    - *What it does not change.* Text the models wrote before the change (the S6 summaries
+      and panel opinions on the pages) still names the funder and its grant sizes until a new
+      epoch has re-judged: every stage's inputs changed, so the next worker start re-runs S2
+      to S8. The new epoch's regression set re-reads some of that stored text as data. The
+      panel's questions are code, so they changed for every epoch at once. The S9-only parts
+      of the Landscape templates and the Landscape help pages still say BlackbirdBot; neither
+      is reachable with S9 off and no sign-in. With S9 back on, rows stamped with rubric 3.5.0
+      would show as an unknown revision, because `prompts/rubric/revisions.toml` has no entry
+      for it while another rubric is loaded.
+    - *Dropping the grant sizes re-calibrates.* The `fundable_experiment` anchor and the
+      budget bar lost their numeric scale ("modest cost", "short timeline"), under weights and
+      thresholds that were not re-derived.
+11. **The pages show every idea (owner, 2026-12-10).**
+    - With no `view`, the open viewer gets the whole Current list, never the weekly batch
+      (ten cards), and is offered no batch tab.
+    - The compact card lists each member idea on its own row, numbered as on the full card.
+    - The list's cut sentence says how many kept ideas are on no card and why: S8 groups only
+      ideas whose in-depth analysis had passed when the cut was grouped.
+    - A card lists each member idea once, as its page does.
+    - `/access-pending` and `/invite/<token>` send an open-view visitor to the list, and the
+      read-only pages carry no help link.
 
 ## 8. Acceptance
 

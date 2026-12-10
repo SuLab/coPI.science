@@ -1,13 +1,17 @@
-"""The landscaping prompt set, its stamp, and the BlackbirdBot extracts (spec §8.1-§8.2).
+"""The landscaping prompt set, its stamp, and the appended extracts (spec §8.1-§8.2).
 
 ``prompts/landscaping/set.toml`` records the set ``version`` and, under ``[files]``, the
 hex sha256 of every other file in the directory, ``criteria.toml`` included. A file whose
 bytes do not match its record, a recorded file that is missing, or a file with no record
 is an unrecorded edit: ``load_prompt_set`` refuses it. ``stamp`` writes the record.
 
-The BlackbirdBot extracts are cut verbatim, by heading, from the frozen scout_hub prompt
-files at load (D16); a missing heading raises ``PromptSetError`` (fail-fast, like the
-rubric loader). Those files are only ever read.
+The extracts appended to the triage, deep and final prompts (the quality standards with the
+rendered rubric, the practice paragraphs and the verdict contract) are landscaping's own
+files in the same directory: ``standards.md``, ``practice.md`` and ``contract.md``. They began
+as verbatim cuts of the scout_hub prompt files (D16) and were reworded on this branch so that
+no funder is named (docs/specs/2026-11-20-scripps-landscaping-design.md §7 item 10); the
+scout_hub files are no longer read. A missing file or a missing ``{rubric}`` line raises
+``PromptSetError`` (fail-fast, like the rubric loader).
 
 CLI: ``python -m src.landscaping.prompt_set --stamp <version>``.
 """
@@ -30,7 +34,8 @@ PROMPT_DIR = Path("prompts/landscaping")
 SET_FILE = "set.toml"
 CHAT_FILE = "chat.md"
 
-# The prompt files that are epoch inputs. chat.md judges nothing (D61).
+# The prompt files that are epoch inputs. chat.md judges nothing (D61). The extract files
+# are epoch inputs too, through the epoch's ``extracts`` component (``EXTRACT_FILES``).
 JUDGING_FILES = ("screen.md", "extract.md", "triage.md", "deep.md", "rerank.md", "similarity.md",
                  "cluster_label.md", "final.md")
 
@@ -56,11 +61,13 @@ _STAGE_EXTRACTS = {
     "final": ("standards", "practice", "contract"),
 }
 
-_SCOUT_HUB_DIR = Path("prompts/roles/scout_hub")
-_STANDARDS_HEADING = "## Opportunity Assessment Quality Standards"
+STANDARDS_FILE = "standards.md"
+PRACTICE_FILE = "practice.md"
+CONTRACT_FILE = "contract.md"
+#: The files the extracts are read from, in ``BlackbirdExtracts`` field order.
+EXTRACT_FILES = (STANDARDS_FILE, PRACTICE_FILE, CONTRACT_FILE)
+# The line of ``standards.md`` the rendered rubric takes the place of; it ends the file.
 _RUBRIC_LINE = "{rubric}"
-_PRACTICE_STARTS = ("**What this looks like in practice.**", "Or: an institution has chemical matter")
-_CONTRACT_HEADING = "### Concluding with an Opportunity Assessment: the sidecar"
 
 
 class PromptSetError(RuntimeError):
@@ -82,9 +89,12 @@ class PromptSet:
 
 @dataclass(frozen=True)
 class BlackbirdExtracts:
-    """Verbatim scout_hub text (spec §8.2). ``standards`` ends with the rendered rubric in
-    place of the ``{rubric}`` line. ``scout_hub_version`` is the scout_hub ``role.toml``
-    version; ``content_hash`` is the hex sha256 of the three extracts."""
+    """The text appended to the judging prompts (spec §8.2), from ``EXTRACT_FILES``.
+    ``standards`` ends with the rendered rubric in place of the ``{rubric}`` line.
+    ``scout_hub_version`` keeps the name stored epoch snapshots use; it holds the version of
+    the prompt set the files belong to (the scout_hub ``role.toml`` version in snapshots
+    written before the files were landscaping's own). ``content_hash`` is the hex sha256 of
+    the three extracts."""
 
     standards: str
     practice: str
@@ -217,47 +227,24 @@ def _line_start(text: str, line: str, source: Path, after: int = 0) -> int:
     return match.start()
 
 
-def _paragraph(text: str, start: str, source: Path) -> str:
-    """The paragraph (up to the next blank line) whose first line begins with ``start``."""
-    match = re.compile(rf"^{re.escape(start)}", re.M).search(text)
-    if match is None:
-        raise PromptSetError(f"{source}: expected paragraph not found: {start!r}")
-    end = text.find("\n\n", match.start())
-    return text[match.start():end if end != -1 else len(text)].rstrip()
-
-
-def _standards(text: str, source: Path) -> str:
-    start = _line_start(text, _STANDARDS_HEADING, source)
-    rubric_at = _line_start(text, _RUBRIC_LINE, source, after=start)
-    return text[start:rubric_at] + render_rubric_markdown()
-
-
-def _contract(text: str, source: Path) -> str:
-    """From the sidecar heading to the next heading of level 1-3, or the end of file
-    (the post-skeleton rules close the file today)."""
-    start = _line_start(text, _CONTRACT_HEADING, source)
-    nxt = re.compile(r"^#{1,3} ", re.M).search(text, start + len(_CONTRACT_HEADING))
-    return text[start:nxt.start() if nxt else len(text)].rstrip()
-
-
-def load_blackbird_extracts() -> BlackbirdExtracts:
-    """Cut the §8.2 extracts from the frozen scout_hub files; raises ``PromptSetError``
-    when a file is unreadable or an expected heading or paragraph start is missing."""
-    agent_path = _SCOUT_HUB_DIR / "agent-system.md"
-    phase4_path = _SCOUT_HUB_DIR / "phase4-thread-reply.md"
-    role_path = _SCOUT_HUB_DIR / "role.toml"
+def load_blackbird_extracts(rubric=None, dir: Path = PROMPT_DIR) -> BlackbirdExtracts:
+    """Read the §8.2 extracts from ``EXTRACT_FILES`` in ``dir``, rendering ``rubric`` (a
+    parsed rubric; the process's loaded one when None) into the standards. Raises
+    ``PromptSetError`` when a file is unreadable or empty, or ``standards.md`` has no
+    ``{rubric}`` line."""
     try:
-        agent_text = agent_path.read_text(encoding="utf-8")
-        phase4_text = phase4_path.read_text(encoding="utf-8")
-        role = tomllib.loads(role_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-        raise PromptSetError(f"scout_hub prompt files unreadable: {exc}") from exc
-    version = role.get("version")
-    if not isinstance(version, str) or not version:
-        raise PromptSetError(f"{role_path}: `version` must be a non-empty string")
-    standards = _standards(agent_text, agent_path)
-    practice = "\n\n".join(_paragraph(agent_text, s, agent_path) for s in _PRACTICE_STARTS)
-    contract = _contract(phase4_text, phase4_path)
+        texts = {n: (dir / n).read_text(encoding="utf-8") for n in EXTRACT_FILES}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PromptSetError(f"extract file unreadable in {dir}: {exc}") from exc
+    empty = [n for n, text in texts.items() if not text.strip()]
+    if empty:
+        raise PromptSetError(f"extract files {empty} in {dir} are empty")
+    version, _ = _read_record(dir)
+    source = dir / STANDARDS_FILE
+    rubric_at = _line_start(texts[STANDARDS_FILE], _RUBRIC_LINE, source)
+    standards = texts[STANDARDS_FILE][:rubric_at] + render_rubric_markdown(rubric)
+    practice = texts[PRACTICE_FILE].rstrip()
+    contract = texts[CONTRACT_FILE].rstrip()
     joined = "\n\n".join((standards, practice, contract))
     return BlackbirdExtracts(
         standards=standards,
@@ -301,7 +288,7 @@ def _target_rubric(rubric) -> str:
 
 def system_prompt(stage: str, *, ps: PromptSet, ex: BlackbirdExtracts, criteria: Criteria, rubric) -> str:
     """The system prompt for ``stage``: its file with the five placeholders filled, then
-    the stage's BlackbirdBot extracts (spec §8.2). ``rubric`` is a parsed rubric
+    the stage's extracts (spec §8.2). ``rubric`` is a parsed rubric
     (``load_rubric()``). The fenced dossier belongs in the user message, built by the
     stage runner. Raises ``PromptSetError`` for an unknown stage or an absent file."""
     name = _STAGE_FILES.get(stage)

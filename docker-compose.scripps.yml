@@ -30,6 +30,8 @@ services:
       # Fail closed whatever .env.scripps says: outside "development" a missing or default
       # SECRET_KEY stops the start (config.Settings._guard_secret_key).
       ENVIRONMENT: production
+      # The rubric with no funder-specific wording, whatever .env.scripps says (spec §7 item 10).
+      RUBRIC_PATH: prompts/rubric/scripps-rubric.toml
     volumes:
       - ./prompts:/app/prompts:ro
     depends_on:
@@ -52,6 +54,10 @@ services:
     env_file: .env.scripps
     environment:
       ENVIRONMENT: production
+      # As for scripps-app: the two services must load the same rubric.
+      RUBRIC_PATH: prompts/rubric/scripps-rubric.toml
+      # An epoch whose stored inputs name the funder gets no model work (src/landscaping/wording.py).
+      LANDSCAPE_WORDING_GUARD: "true"
     volumes:
       - ./prompts:/app/prompts:ro
     depends_on:

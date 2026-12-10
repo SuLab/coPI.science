@@ -101,7 +101,7 @@ LEGENDS = {
         "The landscaping pipeline's final assessment of one opportunity: a group of one or"
         " more therapeutic ideas drawn from published research, grants, patents and"
         " technology listings of Scripps Research labs. The assessment is an AI model's"
-        " judgment in Blackbird's verdict format. The weighted score and band are computed"
+        " judgment in the pipeline's verdict format. The weighted score and band are computed"
         " by the application from the dimension scores and are provisional and advisory."
         " The rank is the best member idea's position in the pipeline's ranked list."
         " Gates: 'met', 'not met' and 'unconfirmed' are different answers." + _WITHHELD
@@ -127,12 +127,12 @@ LEGENDS = {
     ),
     DOC_REVIEWS: (
         "Quick decisions (pursue or pass), full reviews and status changes written by human"
-        " Blackbird reviewers in this application. A viewer sees other people's decisions"
+        " reviewers in this application. A viewer sees other people's decisions"
         " and reviews only after recording their own quick decision; until then none are"
         " listed, which says nothing about whether any exist." + LEGEND_TAIL
     ),
     DOC_RUBRIC: (
-        "Blackbird's scoring rubric as the assessment's judgment epoch stored it: the gate"
+        "The scoring rubric as the assessment's judgment epoch stored it: the gate"
         " definitions and each dimension's scale definition and weight." + LEGEND_TAIL
     ),
 }

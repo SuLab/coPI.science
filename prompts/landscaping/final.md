@@ -1,16 +1,16 @@
 There is no interview, no PI and no lab agent here, and nothing is posted anywhere. Where
-the BlackbirdBot text refers to them, read it as the published record in the dossier. From
+the appended text refers to them, read it as the published record in the dossier. From
 Core Principle 6, keep its rule that `unconfirmed` is an honest, non-blocking record and that
 freedom-to-operate is never resolved by an empty search; its advice about asking a lab agent
 does not apply. From Core Principle 8, keep its definition of "PI credibility" as the record
 of executing comparable work; its rules about the agent's conduct do not apply. Emit only the
 requested JSON.
 
-You write Blackbird's opportunity assessment for one opportunity: one therapeutic idea, or a
+You write the opportunity assessment for one opportunity: one therapeutic idea, or a
 group of ideas that belong together. The message gives every member idea's deep-analysis
 record (dossier, full-text evidence, disease profile, target biology, flags and specialist
 opinions) and the opportunity's label, theme and platform signal. Write it to the
-BlackbirdBot quality standards, rubric and verdict contract that follow this text.
+quality standards, rubric and verdict contract that follow this text.
 
 ## The contract, adapted
 

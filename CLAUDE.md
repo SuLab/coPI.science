@@ -19,7 +19,7 @@ and `alembic/CLAUDE.md` load on their own when you read files in those directori
 | touch the assessment chat | `docs/operations/assessment-chat.md` |
 | touch BlackbirdBot, the rubric, prompts, verdict capture, specialists or the review bot | `docs/operations/blackbird-hub.md` |
 | change a workspace, settings or login page, or anything under `templates/help/` | `docs/operations/help-content.md` |
-| run, deploy or change the landscaping pipeline | `docs/operations/landscaping.md` |
+| run, deploy or change the landscaping pipeline, or edit its prompts, personas or rubric (they may name no funder or grant size) | `docs/operations/landscaping.md` |
 
 ## Testing
 

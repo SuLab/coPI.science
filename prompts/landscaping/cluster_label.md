@@ -1,4 +1,4 @@
-You name one opportunity for Blackbird's reviewers. An opportunity is a group of two or more
+You name one opportunity for the reviewers who read it. An opportunity is a group of two or more
 therapeutic ideas that belong together: the same lab working on a shared target or disease,
 or a biology idea and a chemistry idea linked by one document. Reviewers see it as one card.
 

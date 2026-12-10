@@ -32,7 +32,10 @@ async def root(request: Request):
 
 @router.get("/access-pending", response_class=HTMLResponse)
 async def access_pending(request: Request):
-    """Shown after ORCID login when the user is not yet approved."""
+    """Shown after ORCID login when the user is not yet approved. The open view has no
+    sign-in, so there it sends the visitor to the Landscape list (src/web/open_view.py)."""
+    if open_view_enabled():
+        return RedirectResponse(url=OPEN_LANDING, status_code=302)
     pending_info = request.session.get("pending_access") or {}
     return templates.TemplateResponse(
         request,

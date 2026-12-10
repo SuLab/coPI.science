@@ -1,18 +1,25 @@
 """The S6 specialist panel: which domains consult, their personas and their questions
 (spec §7.7 step 8, D12).
 
-A persona is composed exactly as ``src/agent/tools.py::_load_persona_text`` composes it from
-disk: the file at ``specialists.persona_path(domain)`` with ``{stage_bar}`` replaced by
-``blackbird_rubric.render_stage_bar_markdown(domain)``
-(``tests/unit/landscaping/test_panel.py`` holds the two equal). Consults go through the
-landscaping ledgered client, never ``tools._call_specialist``, which books into the engine's
-per-run call log that a worker process does not have.
+A persona is landscaping's own file, ``prompts/landscaping/specialists/<domain>.md``, with
+``{stage_bar}`` replaced by ``blackbird_rubric.render_stage_bar_markdown(domain)``, as
+``src/agent/tools.py::_load_persona_text`` composes the scouting hub's. The files began as
+copies of ``prompts/specialists/`` and name no funder
+(``tests/unit/landscaping/test_panel.py`` holds their JSON answer block to the hub's and pins
+how many lines of each differ from its hub counterpart). They are in no ``set.toml``: the
+epoch's ``personas`` component is what records a change. Consults go through the landscaping ledgered client, never
+``tools._call_specialist``, which books into the engine's per-run call log that a worker
+process does not have.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 from src.agent.prompt_safety import delimit
-from src.agent.specialists import persona_path
 from src.services.blackbird_rubric import render_stage_bar_markdown
+
+#: CWD-relative, like the prompt set's own directory (``prompt_set.PROMPT_DIR``).
+PERSONA_DIR = Path("prompts/landscaping/specialists")
 
 PANEL_BIOLOGY = ("scientific", "chemistry", "clinical", "commercial", "legal", "talent", "budget")
 #: A chemistry idea adds the technologic consult (D12).
@@ -46,8 +53,8 @@ DOMAIN_QUESTIONS = {
         "likely is the team to complete the next stage of this work?"
     ),
     "budget": (
-        "What is the smallest fundable experiment that would de-risk this idea, and does it "
-        "fit Blackbird's grant bands and durations?"
+        "What is the smallest fundable experiment that would de-risk this idea, and is its "
+        "cost and duration realistic for a single, tightly scoped project?"
     ),
     "technologic": (
         "Is the platform or technology behind this idea feasible, and would the proposed next "
@@ -62,8 +69,14 @@ def panel_domains(idea_type: str | None) -> tuple[str, ...]:
     return PANEL_CHEMISTRY if idea_type == "chemistry" else PANEL_BIOLOGY
 
 
-def compose_persona(domain: str) -> str:
-    """The domain's persona file with ``{stage_bar}`` replaced by the rubric's stage bar.
+def persona_path(domain: str) -> Path:
+    """The domain's landscaping persona file."""
+    return PERSONA_DIR / f"{domain}.md"
+
+
+def compose_persona(domain: str, rubric=None) -> str:
+    """The domain's persona file with ``{stage_bar}`` replaced by the stage bar of ``rubric``
+    (a parsed rubric; the process's loaded one when None).
 
     Raises ``FileNotFoundError`` when the persona file is missing and ``RubricError`` for a
     domain the rubric has no stage bar for. ``str.replace``, not ``str.format``: persona files
@@ -71,7 +84,9 @@ def compose_persona(domain: str) -> str:
     """
     persona = persona_path(domain).read_text(encoding="utf-8")
     if _STAGE_BAR_PLACEHOLDER in persona:
-        persona = persona.replace(_STAGE_BAR_PLACEHOLDER, render_stage_bar_markdown(domain))
+        persona = persona.replace(
+            _STAGE_BAR_PLACEHOLDER, render_stage_bar_markdown(domain, rubric)
+        )
     return persona
 
 
@@ -87,4 +102,4 @@ def consult_record(*, dossier: str, summary: str) -> str:
 
 def consult_question(domain: str) -> str:
     """The domain's question, sent after the record with the domain's persona (D79)."""
-    return f"## Question from Blackbird\n\n{DOMAIN_QUESTIONS[domain]}"
+    return f"## Question for the panel\n\n{DOMAIN_QUESTIONS[domain]}"

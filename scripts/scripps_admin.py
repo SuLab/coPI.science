@@ -5,12 +5,14 @@
     python scripts/scripps_admin.py override-epoch --epoch <uuid> --actor-orcid <iD> --reason <text>
     python scripts/scripps_admin.py disable-source <name> --reason <text>
     python scripts/scripps_admin.py batch-probe
+    python scripts/scripps_admin.py wording-check
 
 Run inside a one-off container of the stack's app image, so the stack's database and keys are
 used; the website's login is ORCID only, so these stand in for the admin controls. Each command
 commits its own change and exits 0; a refused one (bad ORCID iD, role, name, reason, an
 unknown or non-admin actor, an unknown source, a backfill the route would refuse, an epoch that is not held or a candidate)
-writes nothing, prints its message on stderr and exits 2.
+writes nothing, prints its message on stderr and exits 2. ``wording-check`` writes nothing and
+exits 1 when it finds a funder's name or a money amount.
 
 Commands:
   grant           create or update an allowed account by ORCID iD; <role> is admin, manager
@@ -20,6 +22,11 @@ Commands:
   disable-source  set a ``landscape_sources`` row's ``enabled`` to false
   batch-probe     whether the key's account accepts Message Batches: prints ``api <batch id>``
                   (the one-request batch is cancelled) or ``sync <error>``
+  wording-check   print the rubric this container loaded, then every line that names the
+                  funder the pipeline was first built for or states a money amount
+                  (``src/landscaping/wording.py``): first in the texts a new epoch would be
+                  built from (the files on disk), then in the stored inputs of every epoch
+                  that is not retired, which are what its model calls actually send
 """
 from __future__ import annotations
 
@@ -173,6 +180,7 @@ def _parser() -> argparse.ArgumentParser:
     d.add_argument("name")
     d.add_argument("--reason", required=True)
     sub.add_parser("batch-probe")
+    sub.add_parser("wording-check")
     return parser
 
 
@@ -182,6 +190,45 @@ async def _batch_probe_command() -> None:
     client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
     mode, detail = await batch_probe(client, settings.landscape_screen_model)
     print(f"{mode} {detail}")
+
+
+async def wording_check(db: AsyncSession) -> int:
+    """Print the loaded rubric and the wording rule's violations, on disk and in each live
+    epoch's stored inputs; 0 when there are none, else 1. An epoch whose snapshot cannot be
+    read is reported and counts as a failure."""
+    from src.landscaping import wording
+    from src.models.landscape import LandscapeEpoch
+    from src.services.blackbird_rubric import RUBRIC_PATH, load_rubric
+    rubric = load_rubric()
+    print(f"rubric {RUBRIC_PATH}: version {rubric.version}, content hash {rubric.content_hash}")
+    found = wording.violations()
+    for line in found:
+        print(line)
+    print(f"on disk: {len(wording.model_texts())} texts checked, {len(found)} line(s) break the rule")
+    failed = bool(found)
+    live = (await db.scalars(
+        select(LandscapeEpoch).where(LandscapeEpoch.status != "retired")
+        .order_by(LandscapeEpoch.created_at)
+    )).all()
+    for epoch in live:
+        try:
+            stored = wording.epoch_violations(await epochs.epoch_inputs(db, epoch.id))
+        except Exception as exc:  # noqa: BLE001 - a defective snapshot is itself the finding
+            print(f"epoch {epoch.id} ({epoch.status}): stored inputs unreadable: {exc}")
+            failed = True
+            continue
+        for line in stored:
+            print(f"epoch {epoch.id} ({epoch.status}): {line}")
+        print(f"epoch {epoch.id} ({epoch.status}): {len(stored)} line(s) break the rule")
+        failed = failed or bool(stored)
+    if not live:
+        print("no epoch that is not retired")
+    return 1 if failed else 0
+
+
+async def _wording_check_command() -> int:
+    async with _session_factory()() as db:
+        return await wording_check(db)
 
 
 async def _run(args: argparse.Namespace) -> None:
@@ -206,8 +253,10 @@ async def _run(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Run one command: 0 on success, 2 on a ValueError (message on stderr). Bad arguments
-    exit 2 through argparse."""
+    exit 2 through argparse. ``wording-check`` returns its own status."""
     args = _parser().parse_args(argv)
+    if args.command == "wording-check":
+        return asyncio.run(_wording_check_command())
     try:
         asyncio.run(_run(args))
     except ValueError as exc:

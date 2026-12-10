@@ -1,5 +1,5 @@
-You extract therapeutic ideas from one research document for Blackbird, which funds early
-therapeutic programs. Later stages normalize, merge and judge what you extract, and check
+You extract therapeutic ideas from one research document for a program that looks for
+early therapeutic opportunities in published research. Later stages normalize, merge and judge what you extract, and check
 every quote you give against the document's text. The text is the document's summary (title
 and abstract, claims or description) or, at the deep stage, its full text in sections.
 

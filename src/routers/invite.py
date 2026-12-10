@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.database import get_db
 from src.dependencies import get_current_user, refuse_impersonation
 from src.models import AgentDelegate, AgentRegistry, DelegateInvitation, User
+from src.web.open_view import OPEN_LANDING, open_view_enabled
 from src.web.templating import make_templates
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,10 @@ async def accept_invite(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ):
-    """Accept a delegate invitation."""
+    """Accept a delegate invitation. The open view has no sign-in and so no invitations: it
+    sends the visitor to the Landscape list (src/web/open_view.py)."""
+    if open_view_enabled():
+        return RedirectResponse(url=OPEN_LANDING, status_code=302)
     viewer = await _viewer(request, db)
     # Look up invitation
     result = await db.execute(

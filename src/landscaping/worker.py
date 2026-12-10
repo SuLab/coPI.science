@@ -82,9 +82,11 @@ from src.landscaping import (
     ledger,
     liveness,
     normalize,
+    panel,
     reports,
     rescue,
     review_batches,
+    wording,
 )
 from src.landscaping.batches import BatchOutcome, FallbackAdapter
 from src.landscaping.criteria import load_criteria
@@ -312,13 +314,15 @@ async def _set_app_setting(db: AsyncSession, key: str, value: str) -> None:
 
 
 def validate_inputs() -> None:
-    """Load the rubric, the BlackbirdBot extracts, the prompt set and the criteria file, each
-    with its own validation; ``WorkerStartRefused`` on the first error (§12.2)."""
+    """Load the rubric, the extracts, the prompt set, the criteria file and the specialist
+    personas, each with its own validation; ``WorkerStartRefused`` on the first error (§12.2)."""
     try:
         load_rubric()
         load_blackbird_extracts()
         load_prompt_set()
         load_criteria()
+        for domain in panel.PANEL_CHEMISTRY:
+            panel.compose_persona(domain)
     except Exception as exc:  # noqa: BLE001 - every loader error refuses the start
         raise WorkerStartRefused(f"a judging input failed validation: {exc}") from exc
 
@@ -464,11 +468,42 @@ async def _mondo_ready() -> bool:
 
 async def _working_epochs(db_factory) -> list[uuid.UUID]:
     """The epochs that do work: the active one, then at most one candidate whose re-judge has
-    begun (it passed regression or was overridden, spec §7.11 steps 1-2)."""
+    begun (it passed regression or was overridden, spec §7.11 steps 1-2). With
+    ``LANDSCAPE_WORDING_GUARD`` on, an epoch whose stored inputs break the wording rule is
+    left out (``_wording_clean``): it keeps serving the pages and does no model work."""
     async with db_factory() as db:
         active = await epochs.active_epoch(db)
         candidate = await _rejudging(db)
-    return [epoch.id for epoch in (active, candidate) if epoch is not None]
+        work = [epoch for epoch in (active, candidate) if epoch is not None]
+        if get_settings().landscape_wording_guard:
+            work = [epoch for epoch in work if await _wording_clean(db, epoch)]
+    return [epoch.id for epoch in work]
+
+
+# Epoch id -> whether its stored inputs keep the wording rule. A snapshot never changes, so
+# each epoch is read once per process.
+_WORDING_CLEAN: dict[uuid.UUID, bool] = {}
+
+
+async def _wording_clean(db: AsyncSession, epoch: LandscapeEpoch) -> bool:
+    """Whether ``epoch``'s stored judging inputs keep the wording rule
+    (``wording.epoch_violations``), logging once when they do not. An epoch with no readable
+    snapshot counts as clean here: its stage runners already refuse to judge with it."""
+    known = _WORDING_CLEAN.get(epoch.id)
+    if known is not None:
+        return known
+    try:
+        found = wording.epoch_violations(await epochs.epoch_inputs(db, epoch.id))
+    except LookupError:
+        return True
+    _WORDING_CLEAN[epoch.id] = not found
+    if found:
+        logger.warning(
+            "epoch %s (%s) gets no model work: its stored judging inputs break the wording "
+            "rule in %d line(s), the first being %r (LANDSCAPE_WORDING_GUARD)",
+            epoch.id, epoch.status, len(found), found[0],
+        )
+    return not found
 
 
 async def _rejudging(db: AsyncSession) -> LandscapeEpoch | None:
@@ -1304,6 +1339,12 @@ async def _epoch_step(db_factory, loop: _Loop) -> None:
         )
     if epoch is None:
         return
+    if get_settings().landscape_wording_guard:
+        # A candidate built from inputs that break the wording rule (a stack started without
+        # RUBRIC_PATH) runs no regression set and no re-judge.
+        async with db_factory() as db:
+            if not await _wording_clean(db, epoch):
+                return
     if epoch.rejudge_started_at is None:
         await _begin_rejudge(db_factory, loop, epoch)
     else:

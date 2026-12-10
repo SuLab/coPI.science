@@ -177,6 +177,8 @@ NON_SECRET_STR_FIELDS = {
     "microsoft_redirect_uri",
     "microsoft_allowed_tenant_ids",
     "microsoft_certificate_b64",
+    # Which rubric document the process loads: a repository path, not a credential.
+    "rubric_path",
 }
 
 

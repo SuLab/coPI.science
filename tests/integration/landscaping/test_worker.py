@@ -1518,3 +1518,107 @@ async def test_evidence_assembly_takes_ideas_side_by_side(db_factory, settings, 
 
     assert peak == worker.ASSEMBLY_CONCURRENCY
     assert sorted(assembled) == wanted
+
+
+# --- the wording guard (Scripps spec §7 item 10) -----------------------------------------------
+
+
+def _funder_free_snapshot() -> dict:
+    """A snapshot as the Scripps stack stores one: the Scripps rubric, and the extracts and
+    personas rendered from it. ``_snapshot()`` is the one a process with the default rubric
+    stores, which names the funder and its grant sizes."""
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from src.landscaping import panel
+    from src.landscaping.prompt_set import load_blackbird_extracts
+    from src.services.blackbird_rubric import parse_rubric
+
+    path = Path("prompts/rubric/scripps-rubric.toml")
+    rubric = parse_rubric(path)
+    return {
+        **_snapshot(),
+        "rubric": path.read_text(encoding="utf-8"),
+        "extracts": asdict(load_blackbird_extracts(rubric)),
+        "personas": {d: panel.compose_persona(d, rubric) for d in panel.PANEL_CHEMISTRY},
+    }
+
+
+@pytest.fixture
+def guard_cache():
+    worker._WORDING_CLEAN.clear()
+    yield
+    worker._WORDING_CLEAN.clear()
+
+
+@pytest.mark.asyncio
+async def test_stored_inputs_of_an_epoch_are_what_the_wording_rule_reads(db_factory):
+    """A model call sends its epoch's stored copy, so the rule is read from the snapshot: the
+    default rubric's snapshot breaks it in the prompts that carry the rubric and in the
+    personas, and a snapshot made from the Scripps rubric does not."""
+    from src.landscaping import wording
+
+    old = await _epoch(db_factory, "active")
+    new = await _epoch(db_factory, "candidate", snapshot=_funder_free_snapshot())
+    async with db_factory() as db:
+        old_texts = wording.epoch_texts(await epochs.epoch_inputs(db, old))
+        found_old = wording.epoch_violations(await epochs.epoch_inputs(db, old))
+        found_new = wording.epoch_violations(await epochs.epoch_inputs(db, new))
+    assert len(old_texts) == 9 + 8, sorted(old_texts)   # judging stages and personas; no chat
+    assert found_new == []
+    assert any(line.startswith("system prompt: triage:") and "Blackbird" in line for line in found_old)
+    assert any(line.startswith("persona: budget:") and "$100K" in line for line in found_old)
+
+
+@pytest.mark.asyncio
+async def test_wording_guard_gives_no_model_work_to_an_epoch_with_funder_wording(
+    db_factory, settings, calls, monkeypatch, guard_cache,
+):
+    await _set(db_factory, "landscape_phase", "continuous")
+    await _document(db_factory)
+    old = await _epoch(db_factory, "active")
+    new = await _epoch(db_factory, "candidate", snapshot=_funder_free_snapshot(),
+                       rejudge_started_at=NOW - timedelta(days=1))
+
+    assert await worker._working_epochs(db_factory) == [old, new]
+    await worker.run_once(db_factory, worker.WorkerState(), now=NOW)
+    assert calls.epochs_given("submit_screen_batch") == {old, new}
+
+    calls.log.clear()
+    monkeypatch.setattr(settings, "landscape_wording_guard", True)
+    assert await worker._working_epochs(db_factory) == [new]
+    await worker.run_once(db_factory, worker.WorkerState(), now=NOW + timedelta(minutes=1))
+    assert calls.epochs_given("submit_screen_batch") == {new}
+    for name in ("submit_extract_batch", "submit_triage_batch"):
+        assert old not in calls.epochs_given(name), name
+
+
+@pytest.mark.asyncio
+async def test_wording_guard_stops_a_candidate_built_from_funder_wording(
+    db_factory, settings, calls, monkeypatch, guard_cache,
+):
+    """A stack started without RUBRIC_PATH builds its candidate from the default rubric. With
+    the guard on, that candidate runs no regression set and begins no re-judge."""
+    await _set(db_factory, "landscape_phase", "backfill")
+    await _document(db_factory)
+    candidate = await _epoch(db_factory, "candidate")
+    await _report(db_factory, "bakeoff", {"recommended_settings": {}})
+    monkeypatch.setattr(settings, "landscape_wording_guard", True)
+
+    await worker.run_once(db_factory, worker.WorkerState(), now=NOW)
+    assert "run_regression" not in calls.names()
+    assert (await _epoch_row(db_factory, candidate)).rejudge_started_at is None
+
+    worker._WORDING_CLEAN.clear()
+    monkeypatch.setattr(settings, "landscape_wording_guard", False)
+    await worker.run_once(db_factory, worker.WorkerState(), now=NOW + timedelta(minutes=1))
+    assert calls.args("run_regression") == [((db_factory, candidate), {})]
+
+
+def test_validate_inputs_refuses_a_missing_persona(monkeypatch, tmp_path):
+    from src.landscaping import panel
+
+    worker.validate_inputs()
+    monkeypatch.setattr(panel, "PERSONA_DIR", tmp_path)
+    with pytest.raises(worker.WorkerStartRefused):
+        worker.validate_inputs()

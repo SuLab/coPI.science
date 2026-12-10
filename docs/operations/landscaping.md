@@ -57,9 +57,39 @@ like the `blackbird-app` rename and the agent's supervisor command. Add this blo
   names it passes `--profile landscape`.
 - Only the `default` network: it serves no web traffic, so it never joins `copi-edge`, and
   no alias can collide with org1's services.
-- `prompts/` is mounted read-only. The worker reads the rubric, the BlackbirdBot extracts,
-  the landscaping prompt set and `prompts/landscaping/criteria.toml` once, at start, and
-  validates them; an edit there applies at the next restart.
+- `prompts/` is mounted read-only. The worker reads the rubric, the landscaping prompt set
+  (its extracts `standards.md`, `practice.md` and `contract.md` included), the specialist
+  personas under `prompts/landscaping/specialists/` and `prompts/landscaping/criteria.toml`
+  once, at start, and validates them; an edit there applies at the next restart.
+- **No funder wording (Scripps branch).** On this branch the landscaping prompts, extracts and
+  personas are landscaping's own files and name no funder, funding vehicle or grant size; the
+  scouting hub's frozen files are no longer read. The rubric is the one `RUBRIC_PATH` names
+  (setting `rubric_path`, read once at import): `docker-compose.scripps.yml` sets
+  `prompts/rubric/scripps-rubric.toml` for the app and the worker, and without it a process
+  loads `prompts/rubric/blackbird-rubric.toml`, which does name the funder and its grant sizes.
+  Edit landscaping's own files to keep the rule; never edit the frozen scout_hub files,
+  `prompts/specialists/` or `blackbird-rubric.toml` for it (the golden masters pin them).
+  After a deploy, check what the containers loaded and what each epoch holds (it exits 1 and
+  lists the lines when the rule is broken):
+
+      $DC run --rm landscape-worker python scripts/scripps_admin.py wording-check
+
+  It checks two things, because a model call never reads the files: a stage takes its prompt
+  and personas from the snapshot stored on its epoch. "on disk" is what a new epoch would be
+  built from; each "epoch … (status)" line is what that epoch sends. An epoch made before the
+  change fails the check until it is retired, which is expected between the deploy and the
+  new epoch's activation.
+
+  Every one of these files is a judging input: a changed one makes a new candidate epoch at
+  the worker's next start, which re-judges from the first changed stage on and is paid for
+  under the daily cap. `docker-compose.scripps.yml` also sets `LANDSCAPE_WORDING_GUARD` for the
+  worker: an epoch whose stored inputs break the rule gets no model work (the log says "gets no
+  model work" once), so the old active epoch keeps serving the pages but screens, triages and
+  analyses nothing while its replacement is built, and a candidate built by mistake from the
+  default rubric runs nothing either. Two things the guard does not cover: a row of the old
+  epoch already owed a fallback call, and text the models wrote under the old inputs (the S6
+  summaries and panel opinions on the pages, and the stored items the new epoch's regression
+  set re-reads as data), which still names the funder until the new epoch activates.
 - The prompts' review document is `docs/specs/2026-11-20-landscaping-prompts.md`, with a Word
   export beside it: every file in `prompts/landscaping/`, the code strings, and how to change
   them. After an edit, stamp the set, run `scripts/sync_prompt_set_docs.py` and export again.

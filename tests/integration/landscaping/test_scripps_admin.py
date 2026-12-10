@@ -196,3 +196,63 @@ def test_main_exits_2_on_a_refusal(monkeypatch, capsys):
          "--reason", "  "]
     ) == 2
     assert "reason" in capsys.readouterr().err
+
+
+# --- wording-check (Scripps spec §7 item 10) ---------------------------------------------------
+
+
+async def test_wording_check_passes_on_the_scripps_rubric_with_no_live_epoch(
+    db_session, monkeypatch, capsys,
+):
+    from pathlib import Path
+
+    from src.landscaping import wording
+    from src.services.blackbird_rubric import parse_rubric
+
+    scripps = parse_rubric(Path("prompts/rubric/scripps-rubric.toml"))
+    monkeypatch.setattr(wording, "load_rubric", lambda: scripps)
+    assert await scripps_admin.wording_check(db_session) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[-2:] == ["on disk: 32 texts checked, 0 line(s) break the rule",
+                        "no epoch that is not retired"]
+
+
+async def test_wording_check_fails_and_lists_the_lines_on_the_default_rubric(db_session, capsys):
+    """A container started without RUBRIC_PATH loads the default rubric: the command says which
+    rubric it found, prints each offending line and exits 1."""
+    assert await scripps_admin.wording_check(db_session) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("rubric prompts/rubric/blackbird-rubric.toml: version ")
+    listed = out[1:-2]
+    assert listed and all(": line " in line for line in listed)
+    assert any("Blackbird" in line for line in listed) and any("$100K" in line for line in listed)
+    assert out[-2] == f"on disk: 32 texts checked, {len(listed)} line(s) break the rule"
+
+
+async def test_wording_check_reads_each_live_epochs_stored_inputs(db_session, monkeypatch, capsys):
+    """The files can be clean while an epoch made before the change still sends the old
+    texts: the stored inputs of every epoch that is not retired are checked too, and a
+    retired one is not."""
+    from pathlib import Path
+
+    from src.landscaping import epochs, wording
+    from src.services.blackbird_rubric import parse_rubric
+
+    scripps = parse_rubric(Path("prompts/rubric/scripps-rubric.toml"))
+    monkeypatch.setattr(wording, "load_rubric", lambda: scripps)
+    snapshot = epochs.build_snapshot()   # the test process loaded the default rubric
+    active = LandscapeEpoch(status="active", components={}, snapshot=snapshot)
+    retired = LandscapeEpoch(status="retired", components={}, snapshot=snapshot)
+    broken = LandscapeEpoch(status="candidate", components={}, snapshot={"models": {}})
+    db_session.add_all([active, retired, broken])
+    await db_session.flush()
+
+    assert await scripps_admin.wording_check(db_session) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert "on disk: 32 texts checked, 0 line(s) break the rule" in out
+    mine = [line for line in out if line.startswith(f"epoch {active.id} (active): ")]
+    assert any("system prompt: triage: line " in line and "Blackbird" in line for line in mine)
+    assert mine[-1] == f"epoch {active.id} (active): {len(mine) - 1} line(s) break the rule"
+    assert len(mine) > 10
+    assert any(line.startswith(f"epoch {broken.id} (candidate): stored inputs unreadable") for line in out)
+    assert not any(str(retired.id) in line for line in out)

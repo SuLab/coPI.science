@@ -33,6 +33,7 @@ from src.services.blackbird_rubric import BANDING, load_rubric
 from src.services.landscape_reviews import EXPERT_RECOMMENDATIONS
 from src.services.web_permissions import is_staff
 from src.web.identity import identity_for
+from src.web.open_view import is_open_viewer
 from src.web.page_context import workspace_context
 from src.web.templating import make_templates
 
@@ -130,8 +131,14 @@ async def workspace_landscape(
     ``current`` or ``all``, a staff viewer gets that list instead (L48), sorted by ``sort``
     and narrowed to ``lab`` (C14). A reviewer's ``view`` is ignored. A marked expert's open
     sample items show on either (D63). ``cards=compact`` draws the same cards in the compact
-    style, for comparison (D95)."""
+    style, for comparison (D95). The open viewer (``src/web/open_view.py``) never gets the
+    batch: with no ``view`` it gets the Current list."""
     await _require_schema(db)
+    if is_open_viewer(current_user) and view not in LIST_VIEWS:
+        # Nobody reviews in the open view, so the weekly batch (a fixed number of cards,
+        # ``review_batches.BATCH_SIZE``) would show only part of the results: without a
+        # ``view`` the open viewer gets the whole Current list.
+        view, tab = "current", tab or "all"
     state = list_state(view, tab, assignment, sort, lab, cards)
     lists = None
     if view in LIST_VIEWS and is_staff(current_user):

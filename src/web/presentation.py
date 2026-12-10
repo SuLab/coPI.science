@@ -284,6 +284,8 @@ VIEW_FIELDS = frozenset(
         "route_to_incubation pass database_evidence_raw flag_evidence_raw "
         # S9 off (src/landscaping/s9_switch.py): each card's members, S6 summary and sources.
         "member_briefs "
+        # The cut's kept ideas that are on no card (landscape_view._cut_unshown).
+        "unshown "
     ).split()
 )
 DYNAMIC_MAP_FIELDS = frozenset(
