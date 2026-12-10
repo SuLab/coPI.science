@@ -726,6 +726,62 @@ async def apply_recheck(db: AsyncSession, recheck: Recheck) -> bool:
     return True
 
 
+async def unmatch_disease(
+    db: AsyncSession, idea_id: uuid.UUID, *, reason: str, today: str
+) -> LandscapeIdea:
+    """Remove a wrong Mondo match from an idea's disease and re-key the idea by the disease's
+    name (spec 2026-12-10 §6.2).
+
+    The disease loses ``mondo_id`` and ``orpha_code`` (``mesh_id`` stays: it is the document's
+    own annotation), takes ``label`` and its provisional key from ``standard_name``, else
+    ``as_written``, and records the removed match, the ``reason`` and ``today`` under
+    ``unmatched``. The daily re-check (`renormalized`) copies the dict, so ``label`` and
+    ``unmatched`` survive it. The idea is re-keyed through `_move`, which keeps the old key as
+    an alias, or merged into the idea already holding the new key; its database evidence is
+    marked to be assembled again. ``version_hash`` is not touched. Returns the idea now
+    holding the new key (the survivor after a merge). Raises ``ValueError``, having written
+    nothing, for an unknown idea, a retired epoch, a disease without a ``mondo_id``, a disease
+    with no name to key by or a blank reason. Flushes only."""
+    idea = await db.get(LandscapeIdea, idea_id)
+    if idea is None:
+        raise ValueError(f"no idea {idea_id}")
+    epoch = await db.get(LandscapeEpoch, idea.epoch_id)
+    if epoch is not None and epoch.status == "retired":
+        raise ValueError(f"idea {idea_id} belongs to a retired epoch")
+    disease = idea.disease
+    if not isinstance(disease, dict) or not str(disease.get("mondo_id") or "").strip():
+        raise ValueError(f"idea {idea_id} has no Mondo disease match to remove")
+    name = str(disease.get("standard_name") or "").strip() or str(
+        disease.get("as_written") or ""
+    ).strip()
+    if not name:
+        raise ValueError(f"idea {idea_id}: its disease has no name to key it by")
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("a reason is required")
+    new_disease = {k: v for k, v in disease.items() if k not in ("mondo_id", "orpha_code")}
+    new_disease["label"] = name
+    new_disease["provisional_key"] = normalize.provisional_key("disease", name)
+    new_disease["unmatched"] = {
+        "mondo_id": disease["mondo_id"], "label": disease.get("label"),
+        "reason": reason, "on": today,
+    }
+    facets = _facets(idea, disease=new_disease)
+    stored = idea.normalization or {}
+    normalization = _normalization(facets)
+    if "checked_on" in stored:
+        normalization["checked_on"] = stored["checked_on"]
+    new_key = idea_key(facets, senior_lab=(idea.agent or {}).get("lab_key"))
+    epoch_id = idea.epoch_id
+    await _move(db, idea, new_key, {
+        "disease": new_disease, "provisional": _is_provisional(facets),
+        "normalization": normalization, "evidence_status": _pending_status(),
+    })
+    survivor = await _by_key(db, epoch_id, new_key)
+    assert survivor is not None
+    return survivor
+
+
 async def apply_lab_unifications(db: AsyncSession) -> int:
     """D64: in every non-retired epoch, re-key each chemistry idea whose key carries a lab key
     that has since become an alias onto its lab's canonical key, merging into the idea already

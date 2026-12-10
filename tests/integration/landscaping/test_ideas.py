@@ -15,6 +15,7 @@ from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.landscaping import epochs, flags, normalize
+from src.landscaping import ideas as ideas_mod
 from src.landscaping.criteria import load_criteria
 from src.landscaping.evidence import cache, chembl, comention, opentargets, orphadata, trials
 from src.landscaping.ideas import (
@@ -35,6 +36,7 @@ from src.landscaping.ideas import (
 )
 from src.landscaping.stages import cut as cut_stage
 from src.landscaping.stages import triage as triage_stage
+from src.landscaping.structured_lines import structured_line
 from src.models.landscape import (
     LandscapeAssessment,
     LandscapeCut,
@@ -564,6 +566,181 @@ async def test_recheck_with_an_unchanged_key_stamps_the_day(db_session, monkeypa
     )] == [merged]
     # Stored once: the same answer again changes nothing.
     assert await apply_recheck(db_session, recheck) is False
+
+
+# --- unmatching a disease (spec 2026-12-10 §6.2) ------------------------------------------------
+
+TARGET_B = {"as_written": "KINY", "kind": "gene", "species": "human", "hgnc_id": "HGNC:90002",
+            "ensembl_id": "ENSG00000900002", "symbol": "KINY"}
+WRONG_MATCH = {"as_written": "poxvirus infection", "standard_name": "mpox",
+               "mondo_id": "MONDO:0005850", "label": "milker's nodule",
+               "mesh_id": "MESH:D011213", "orpha_code": "ORPHA:990002"}
+MPOX_SIBLING = {"as_written": "monkeypox virus (MPXV)", "standard_name": "mpox",
+                "provisional_key": "prov:disease:mpox"}
+CORRECTED = {"as_written": "poxvirus infection", "standard_name": "mpox", "label": "mpox",
+             "mesh_id": "MESH:D011213", "provisional_key": "prov:disease:mpox",
+             "unmatched": {"mondo_id": "MONDO:0005850", "label": "milker's nodule",
+                           "reason": "Wrong term.", "on": "2026-12-10"}}
+
+
+async def _seed_wrong_match(
+    db: AsyncSession, epoch: LandscapeEpoch, *, chemistry: bool = True,
+    disease: dict = WRONG_MATCH,
+) -> LandscapeIdea:
+    """An idea whose disease carries a wrong Mondo match, its database evidence done."""
+    candidate = _chem() if chemistry else _bio()
+    candidate["disease"] = dict(disease)
+    idea_id = await _merge(db, epoch, await _doc(db), candidate)
+    await db.execute(update(LandscapeIdea).where(LandscapeIdea.id == idea_id).values(
+        evidence_status={s: {"status": "done", "attempts": 1} for s in EVIDENCE_SOURCES}
+    ))
+    return await _idea(db, idea_id)
+
+
+async def test_unmatch_disease_rekeys_the_idea_and_keeps_the_old_key_as_an_alias(db_session):
+    epoch = await _epoch(db_session)
+    seeded = await _seed_wrong_match(db_session, epoch)
+    old_key, version_before = seeded.idea_key, seeded.version_hash
+    assert version_before is not None and old_key.endswith("MONDO:0005850")
+
+    idea = await ideas_mod.unmatch_disease(
+        db_session, seeded.id, reason="  Wrong term.  ", today="2026-12-10"
+    )
+
+    assert idea.id == seeded.id and idea.idea_key.endswith("prov:disease:mpox")
+    assert idea.disease == CORRECTED
+    assert idea.provisional is True and idea.normalization["disease"] is False
+    assert idea.version_hash == version_before
+    assert all(s["status"] == "pending" for s in idea.evidence_status.values())
+    assert len(idea.evidence_status) == len(EVIDENCE_SOURCES)
+    assert (await ideas_mod._by_key(db_session, idea.epoch_id, old_key)).id == idea.id
+    assert structured_line(idea).endswith("· mpox")
+
+
+@pytest.mark.parametrize("case", ["no such idea", "retired epoch", "no mondo_id",
+                                  "no name to key by", "blank reason"])
+async def test_unmatch_disease_refuses_and_writes_nothing(db_session, case):
+    epoch = await _epoch(db_session, "retired" if case == "retired epoch" else "active")
+    disease = dict(WRONG_MATCH)
+    if case == "no mondo_id":
+        del disease["mondo_id"]
+    if case == "no name to key by":
+        disease.update(standard_name="  ", as_written=" ")
+    seeded = await _seed_wrong_match(db_session, epoch, disease=disease)
+    idea_id = uuid.uuid4() if case == "no such idea" else seeded.id
+    reason = "  " if case == "blank reason" else "Wrong term."
+    message = {"no such idea": "no idea", "retired epoch": "retired",
+               "no mondo_id": "no Mondo disease match", "no name to key by": "no name",
+               "blank reason": "reason"}[case]
+    before = (seeded.idea_key, seeded.disease, seeded.provisional, seeded.normalization,
+              seeded.evidence_status)
+
+    with pytest.raises(ValueError, match=message):
+        await ideas_mod.unmatch_disease(db_session, idea_id, reason=reason, today="2026-12-10")
+
+    after = await _idea(db_session, seeded.id)
+    assert (after.idea_key, after.disease, after.provisional, after.normalization,
+            after.evidence_status) == before
+    aliases = (await db_session.execute(
+        select(LandscapeIdeaAlias).where(LandscapeIdeaAlias.epoch_id == epoch.id)
+    )).scalars().all()
+    assert aliases == []
+
+
+async def test_unmatch_disease_merges_into_the_idea_already_holding_the_new_key(db_session):
+    epoch = await _epoch(db_session)
+    first = await _seed_wrong_match(db_session, epoch)
+    old_key = first.idea_key
+    sibling_candidate = _chem()
+    sibling_candidate["disease"] = dict(MPOX_SIBLING)
+    survivor_id = await _merge(db_session, epoch, await _doc(db_session), sibling_candidate)
+    assert survivor_id != first.id
+    db_session.add(LandscapeCut(
+        epoch_id=epoch.id, status="complete", n=1, k=1,
+        ordered_idea_ids=[str(first.id)], folds={"folded": {}},
+    ))
+    await db_session.flush()
+
+    idea = await ideas_mod.unmatch_disease(
+        db_session, first.id, reason="Wrong term.", today="2026-12-10"
+    )
+
+    assert idea.id == survivor_id
+    assert await _idea(db_session, first.id) is None
+    assert (await ideas_mod._by_key(db_session, epoch.id, old_key)).id == survivor_id
+    cut = (await db_session.execute(
+        select(LandscapeCut).where(LandscapeCut.epoch_id == epoch.id)
+        .execution_options(populate_existing=True)
+    )).scalar_one()
+    assert cut.ordered_idea_ids == [str(survivor_id)]
+
+
+async def test_the_daily_recheck_keeps_the_correction(db_session, monkeypatch):
+    async def loaded() -> None:
+        return None
+
+    monkeypatch.setattr(normalize, "ensure_loaded", loaded)
+    monkeypatch.setattr(normalize, "mondo_label_match", lambda name: None)
+    epoch = await _epoch(db_session)
+    seeded = await _seed_wrong_match(db_session, epoch, chemistry=False)
+    idea = await ideas_mod.unmatch_disease(
+        db_session, seeded.id, reason="Wrong term.", today="2026-12-10"
+    )
+    key = idea.idea_key
+    criteria = (await epochs.epoch_inputs(db_session, epoch.id)).criteria
+
+    [(idea_id, read)] = await recheck_reads(db_session, epoch_id=epoch.id, today="2026-12-11")
+    fields = await renormalized(read, criteria)
+    assert await apply_recheck(db_session, Recheck(idea_id, read, fields, "2026-12-11")) is False
+
+    assert fields["disease"] == CORRECTED
+    after = await _idea(db_session, seeded.id)
+    assert after.idea_key == key
+    assert after.disease == CORRECTED
+    assert "mondo_id" not in after.disease
+    assert after.normalization["checked_on"] == "2026-12-11"
+
+
+def _ranked(idea: LandscapeIdea, rank: int) -> cut_stage._Ranked:
+    """A pool entry built from an idea the way `cut_stage._pool` builds it."""
+    return cut_stage._Ranked(
+        idea_id=idea.id, key=(rank,), idea_type=idea.idea_type,
+        targets=cut_stage._target_ids(idea.targets),
+        agent=cut_stage._facet_id(idea.agent, "chembl_id", "provisional_key", "as_written", "name"),
+        direction=idea.direction,
+        disease=cut_stage._facet_id(idea.disease, "mondo_id", "provisional_key"),
+        mondo=(idea.disease or {}).get("mondo_id"), rank=rank,
+    )
+
+
+async def test_a_corrected_idea_folds_with_a_sibling_of_the_same_disease_at_the_cut(db_session):
+    """Spec §6.2, accepted by the owner: once the combination is `prov:disease:mpox` like its
+    two single-target siblings, they fold under it. Run through `cut_stage._fold`, the ranking
+    and folding step of the cut, which makes no model call."""
+    epoch = await _epoch(db_session)
+    combination = _bio()
+    combination["targets"] = [dict(TARGET), dict(TARGET_B)]
+    combination["disease"] = dict(WRONG_MATCH)
+    combo_id = await _merge(db_session, epoch, await _doc(db_session), combination)
+    sibling_ids = [
+        await _merge(db_session, epoch, await _doc(db_session),
+                     _bio("inhibit", target=target, disease=MPOX_SIBLING))
+        for target in (TARGET, TARGET_B)
+    ]
+
+    async def pool() -> list:
+        return [_ranked(await _idea(db_session, i), n)
+                for n, i in enumerate([combo_id, *sibling_ids])]
+
+    kept, folded = cut_stage._fold(await pool())
+    assert [r.idea_id for r in kept] == [combo_id, *sibling_ids]
+    assert folded == {}
+
+    await ideas_mod.unmatch_disease(db_session, combo_id, reason="Wrong term.", today="2026-12-10")
+
+    kept, folded = cut_stage._fold(await pool())
+    assert [r.idea_id for r in kept] == [combo_id]
+    assert folded == {str(combo_id): [str(i) for i in sibling_ids]}
 
 
 # --- versions, tombstones, dossiers -------------------------------------------------------------
