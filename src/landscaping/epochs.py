@@ -398,6 +398,70 @@ async def override(
     )
 
 
+async def override_from(
+    db: AsyncSession, epoch_id: uuid.UUID, *, actor_id: uuid.UUID | None, reason: str,
+    from_stage: str,
+) -> tuple[str, ...]:
+    """Override an unactivated epoch and narrow its re-judge to ``from_stage`` and what follows.
+
+    The epoch's changed stages from ``from_stage`` on (in ``_STAGES`` order) stay changed; every
+    other stage is copied forward from the epoch it was built from, as judged under that epoch's
+    prompts. The operator vouches that the copied stages' prompts changed only in wording. The
+    epoch returns to ``candidate`` and the override record, which names the copied stages and
+    their source, is written; it is rewritten by a further call until the re-judge begins.
+    Returns the copied stages in pipeline order. Commits.
+
+    Raises ValueError, writing nothing, when the epoch is not a candidate or held epoch that was
+    built from another and has not begun its re-judge; when ``from_stage`` is not one of its
+    changed stages; or when the copied stages would omit one upstream of a copied one (a changed
+    set that is not a pipeline tail). ``actor_id`` may be None (no accounts on this stack).
+    """
+    epoch = await db.get(LandscapeEpoch, epoch_id, populate_existing=True)
+    if epoch is None or epoch.status not in _UNACTIVATED:
+        raise ValueError(f"epoch {epoch_id} is not an unactivated candidate")
+    if epoch.rejudge_started_at is not None:
+        raise ValueError(f"epoch {epoch_id} has begun its re-judge")
+    source_id = epoch.built_from_epoch_id
+    if source_id is None:
+        raise ValueError(f"epoch {epoch_id} was built from no epoch: there is nothing to copy")
+    if from_stage not in _STAGES:
+        raise ValueError(f"unknown stage {from_stage!r}; the stages are {', '.join(_STAGES)}")
+    present = [s for s in _STAGES if s in set(epoch.changed_stages or _STAGES)]
+    if from_stage not in present:
+        raise ValueError(
+            f"stage {from_stage!r} is not among epoch {epoch_id}'s changed stages "
+            f"({', '.join(present)})"
+        )
+    changed = [s for s in present if _STAGES.index(s) >= _STAGES.index(from_stage)]
+    copied = tuple(s for s in _STAGES if s not in changed)
+    if not _upstream_closed(set(copied)):
+        raise ValueError(
+            f"re-judging {', '.join(changed)} would copy a stage whose upstream stage is "
+            "re-judged; the changed stages must be a tail of the pipeline"
+        )
+    note = (
+        f"Re-judged from {from_stage}: {', '.join(copied)} copied from epoch {source_id}, "
+        f"as judged under that epoch's prompts. {reason}"
+    )
+    result = await db.execute(
+        update(LandscapeEpoch)
+        .where(
+            LandscapeEpoch.id == epoch_id,
+            LandscapeEpoch.status.in_(_UNACTIVATED),
+            LandscapeEpoch.rejudge_started_at.is_(None),
+        )
+        .values(
+            changed_stages=changed, status="candidate", override_actor_id=actor_id,
+            override_at=func.now(), override_reason=note, updated_at=func.now(),
+        )
+        .returning(LandscapeEpoch.id)
+    )
+    if result.scalar_one_or_none() is None:
+        raise ValueError(f"epoch {epoch_id} is not an unactivated candidate")
+    await db.commit()
+    return copied
+
+
 async def _set_unactivated(db: AsyncSession, epoch_id: uuid.UUID, **values) -> None:
     result = await db.execute(
         update(LandscapeEpoch)

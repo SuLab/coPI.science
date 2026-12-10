@@ -22,6 +22,7 @@ from src.landscaping.epochs import (
     hold,
     mark_drained,
     override,
+    override_from,
 )
 from src.landscaping.prompt_set import PROMPT_DIR, load_prompt_set, stamp
 from src.models import AppSetting
@@ -510,6 +511,146 @@ async def test_override_records_actor_and_reason(db_session):
     active = await _epoch(db_session, "active", _components(**{"final.md": "invented-2"}))
     with pytest.raises(ValueError):
         await hold(db_session, active.id, "an active epoch is never held")
+
+
+_ROW_FIELDS = ("status", "changed_stages", "override_actor_id", "override_at", "override_reason")
+
+
+async def _built_from(db, status="candidate", source_status="active", **kw):
+    """A source epoch and a candidate built from it, every stage changed unless ``kw`` says."""
+    source = await _epoch(db, source_status)
+    candidate = await _epoch(
+        db, status, built_from_epoch_id=source.id,
+        **{"changed_stages": list(ALL_STAGES), **kw},
+    )
+    return source, candidate
+
+
+async def _fresh(db, epoch_id):
+    return await db.get(LandscapeEpoch, epoch_id, populate_existing=True)
+
+
+async def test_override_from_narrows_the_changed_stages_and_records_what_was_copied(db_session):
+    admin = await factories.make_user(db_session)
+    source, candidate = await _built_from(db_session)
+
+    copied = await override_from(
+        db_session, candidate.id, actor_id=admin.id, reason="An invented reason.",
+        from_stage="cut",
+    )
+
+    assert copied == ("screen", "extract", "triage")
+    row = await _fresh(db_session, candidate.id)
+    assert row.changed_stages == ["cut", "deep", "rerank", "similarity", "label", "final"]
+    assert row.status == "candidate" and row.override_actor_id == admin.id and row.override_at
+    assert row.override_reason == (
+        f"Re-judged from cut: screen, extract, triage copied from epoch {source.id}, "
+        "as judged under that epoch's prompts. An invented reason."
+    )
+
+
+@pytest.mark.parametrize("case", [
+    "active", "retired", "already re-judging", "built from nothing", "unknown stage",
+    "stage not changed", "not a pipeline tail",
+])
+async def test_override_from_refuses_and_writes_nothing(db_session, case):
+    kw: dict = {}
+    status, from_stage = "candidate", "cut"
+    if case == "active":
+        status = "active"
+    elif case == "retired":
+        status = "retired"
+    elif case == "already re-judging":
+        kw["rejudge_started_at"] = datetime.now(UTC)
+    elif case == "unknown stage":
+        from_stage = "nonsense"
+    elif case == "stage not changed":
+        kw["changed_stages"] = ["deep", "rerank", "similarity", "label", "final"]
+    elif case == "not a pipeline tail":
+        # Re-judging screen and deep but copying extract: extract's upstream, screen, is not.
+        kw["changed_stages"] = ["screen", "deep"]
+        from_stage = "screen"
+    source, candidate = await _built_from(
+        db_session, status=status, source_status="retired", **kw
+    )
+    if case == "built from nothing":
+        await db_session.execute(
+            update(LandscapeEpoch).where(LandscapeEpoch.id == candidate.id)
+            .values(built_from_epoch_id=None)
+        )
+    before = {f: getattr(await _fresh(db_session, candidate.id), f) for f in _ROW_FIELDS}
+
+    with pytest.raises(ValueError):
+        await override_from(
+            db_session, candidate.id, actor_id=None, reason="An invented reason.",
+            from_stage=from_stage,
+        )
+
+    after = await _fresh(db_session, candidate.id)
+    assert {f: getattr(after, f) for f in _ROW_FIELDS} == before
+
+
+async def test_override_from_a_held_epoch_returns_it_to_candidate(db_session):
+    _, candidate = await _built_from(db_session, status="held", hold_reason="failed")
+
+    copied = await override_from(
+        db_session, candidate.id, actor_id=None, reason="Checked.", from_stage="deep"
+    )
+
+    assert copied == ("screen", "extract", "triage", "cut")
+    row = await _fresh(db_session, candidate.id)
+    assert row.status == "candidate"
+    assert row.changed_stages == ["deep", "rerank", "similarity", "label", "final"]
+
+
+async def test_override_from_without_an_actor_records_the_reason_and_the_time(db_session):
+    source, candidate = await _built_from(db_session)
+
+    await override_from(
+        db_session, candidate.id, actor_id=None, reason="No accounts here.", from_stage="triage"
+    )
+
+    row = await _fresh(db_session, candidate.id)
+    assert row.override_actor_id is None
+    assert row.override_at is not None
+    assert row.override_reason == (
+        f"Re-judged from triage: screen, extract copied from epoch {source.id}, "
+        "as judged under that epoch's prompts. No accounts here."
+    )
+
+
+async def test_override_from_again_narrows_further_and_rewrites_the_record(db_session):
+    source, candidate = await _built_from(db_session)
+    await override_from(db_session, candidate.id, actor_id=None, reason="First.", from_stage="cut")
+
+    copied = await override_from(
+        db_session, candidate.id, actor_id=None, reason="Second.", from_stage="deep"
+    )
+
+    assert copied == ("screen", "extract", "triage", "cut")
+    row = await _fresh(db_session, candidate.id)
+    assert row.changed_stages == ["deep", "rerank", "similarity", "label", "final"]
+    assert row.override_reason == (
+        f"Re-judged from deep: screen, extract, triage, cut copied from epoch {source.id}, "
+        "as judged under that epoch's prompts. Second."
+    )
+
+
+async def test_a_restart_keeps_the_narrowed_candidate(db_session, components):
+    source = await _epoch(db_session, "active", _components(**{"final.md": "invented-old"}))
+    candidate = await _epoch(
+        db_session, "candidate", dict(BASE), built_from_epoch_id=source.id,
+        changed_stages=list(ALL_STAGES),
+    )
+    await override_from(
+        db_session, candidate.id, actor_id=None, reason="Checked.", from_stage="cut"
+    )
+
+    again = await ensure_candidate(db_session)
+
+    assert again is not None and again.id == candidate.id
+    row = await _fresh(db_session, candidate.id)
+    assert row.changed_stages == ["cut", "deep", "rerank", "similarity", "label", "final"]
 
 
 async def test_unchanged_upstream_rows_copied_forward(db_session, components):

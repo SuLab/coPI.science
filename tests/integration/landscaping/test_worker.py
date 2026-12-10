@@ -1214,6 +1214,36 @@ async def test_unpassed_candidate_gets_no_submissions(db_factory, settings, call
 
 
 @pytest.mark.asyncio
+async def test_a_narrowed_candidate_copies_the_earlier_stages_and_runs_no_regression(
+    db_factory, settings, calls, monkeypatch,
+):
+    await _set(db_factory, "landscape_phase", "continuous")
+    await _report(db_factory, "bakeoff", {"recommended_settings": {}})
+    active = await _epoch(db_factory, "active")
+    candidate = await _epoch(db_factory, "candidate", built_from_epoch_id=active)
+    async with db_factory() as db:
+        await epochs.override_from(
+            db, candidate, actor_id=None, reason="An invented reason.", from_stage="cut"
+        )
+    copies = []
+    real_copy_forward = epochs.copy_forward
+
+    async def recording(db, **kwargs):
+        copies.append(kwargs)
+        return await real_copy_forward(db, **kwargs)
+
+    monkeypatch.setattr(epochs, "copy_forward", recording)
+
+    await worker.run_once(db_factory, worker.WorkerState(), now=NOW)
+
+    assert "run_regression" not in calls.names()
+    assert len(copies) == 1
+    assert copies[0]["stages"] == ("screen", "extract", "triage")
+    assert copies[0]["from_epoch"] == active and copies[0]["to_epoch"] == candidate
+    assert (await _epoch_row(db_factory, candidate)).rejudge_started_at is not None
+
+
+@pytest.mark.asyncio
 async def test_passed_regression_is_not_run_again(db_factory, settings, calls):
     await _set(db_factory, "landscape_phase", "continuous")
     active = await _epoch(db_factory, "active")
