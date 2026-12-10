@@ -1243,6 +1243,48 @@ async def test_a_narrowed_candidate_copies_the_earlier_stages_and_runs_no_regres
     assert (await _epoch_row(db_factory, candidate)).rejudge_started_at is not None
 
 
+@pytest.mark.parametrize("regression_passes", [True, False])
+@pytest.mark.asyncio
+async def test_an_override_recorded_while_the_regression_runs_is_the_one_applied(
+    db_factory, settings, calls, monkeypatch, regression_passes,
+):
+    """The loop reads the candidate, then runs its regression set, which takes minutes. An
+    override narrowed during that time decides what is copied when the re-judge begins, and a
+    regression that then fails does not hold the overridden epoch."""
+    await _set(db_factory, "landscape_phase", "continuous")
+    await _report(db_factory, "bakeoff", {"recommended_settings": {}})
+    active = await _epoch(db_factory, "active")
+    candidate = await _epoch(db_factory, "candidate", built_from_epoch_id=active)
+
+    async def regression_during_which_the_operator_overrides(factory, epoch_id):
+        async with factory() as db:
+            await epochs.override_from(
+                db, epoch_id, actor_id=None, reason="An invented reason.", from_stage="cut"
+            )
+        return regression_passes
+
+    monkeypatch.setattr(regression, "run_regression", regression_during_which_the_operator_overrides)
+    copies = []
+    real_copy_forward = epochs.copy_forward
+
+    async def recording(db, **kwargs):
+        copies.append(kwargs)
+        return await real_copy_forward(db, **kwargs)
+
+    monkeypatch.setattr(epochs, "copy_forward", recording)
+    state = worker.WorkerState()
+
+    await worker.run_once(db_factory, state, now=NOW)
+    row = await _epoch_row(db_factory, candidate)
+    assert row.status == "candidate" and row.hold_reason is None
+    if not regression_passes:
+        # Not held, and not begun in this loop: the next loop sees the override and begins.
+        assert copies == [] and row.rejudge_started_at is None
+        await worker.run_once(db_factory, state, now=NOW + timedelta(minutes=1))
+    assert [c["stages"] for c in copies] == [("screen", "extract", "triage")]
+    assert (await _epoch_row(db_factory, candidate)).rejudge_started_at is not None
+
+
 @pytest.mark.asyncio
 async def test_passed_regression_is_not_run_again(db_factory, settings, calls):
     await _set(db_factory, "landscape_phase", "continuous")

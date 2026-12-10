@@ -714,9 +714,19 @@ async def apply_recheck(db: AsyncSession, recheck: Recheck) -> bool:
     ):
         return False
     fields = dict(recheck.fields)
+    removed = (idea.normalization or {}).get(UNMATCHED_DISEASE)
+    if (
+        removed and isinstance(fields.get("disease"), dict)
+        and fields["disease"].get("mondo_id") == removed.get("mondo_id")
+    ):
+        # The match `unmatch_disease` removed is not taken back, by whichever route the
+        # lookup found it again.
+        fields["disease"] = idea.disease
     facets = _facets(idea, **fields)
     fields["provisional"] = _is_provisional(facets)
     fields["normalization"] = {**_normalization(facets), "checked_on": recheck.day}
+    if removed:
+        fields["normalization"][UNMATCHED_DISEASE] = removed
     new_key = idea_key(facets, senior_lab=(fields["agent"] or {}).get("lab_key"))
     if new_key == idea.idea_key:
         idea.normalization = fields["normalization"]
@@ -726,6 +736,12 @@ async def apply_recheck(db: AsyncSession, recheck: Recheck) -> bool:
     return True
 
 
+#: The key of ``normalization`` under which `unmatch_disease` records the match it removed.
+#: Outside ``disease`` on purpose: the S6 and S9 dossiers print the whole disease record, and
+#: the removed term must not reach a model.
+UNMATCHED_DISEASE = "disease_unmatched"
+
+
 async def unmatch_disease(
     db: AsyncSession, idea_id: uuid.UUID, *, reason: str, today: str
 ) -> LandscapeIdea:
@@ -733,15 +749,22 @@ async def unmatch_disease(
     name (spec 2026-12-10 §6.2).
 
     The disease loses ``mondo_id`` and ``orpha_code`` (``mesh_id`` stays: it is the document's
-    own annotation), takes ``label`` and its provisional key from ``standard_name``, else
-    ``as_written``, and records the removed match, the ``reason`` and ``today`` under
-    ``unmatched``. The daily re-check (`renormalized`) copies the dict, so ``label`` and
-    ``unmatched`` survive it. The idea is re-keyed through `_move`, which keeps the old key as
-    an alias, or merged into the idea already holding the new key; its database evidence is
-    marked to be assembled again. ``version_hash`` is not touched. Returns the idea now
-    holding the new key (the survivor after a merge). Raises ``ValueError``, having written
-    nothing, for an unknown idea, a retired epoch, a disease without a ``mondo_id``, a disease
-    with no name to key by or a blank reason. Flushes only."""
+    own annotation) and takes ``label`` and its provisional key from ``standard_name``, else
+    ``as_written``. The removed match, the ``reason`` and ``today`` are recorded under
+    ``normalization[UNMATCHED_DISEASE]``; `apply_recheck` keeps that record and never takes the
+    removed match back. The idea is re-keyed through `_move`, which keeps the old key as an
+    alias, or merged into the idea already holding the new key, which then carries the record
+    (a merge that brings new documents changes that idea's version, as any merge does). The
+    database evidence assembled for the wrong disease is cleared and marked to be assembled
+    again; ``version_hash`` is not touched.
+
+    Run it while no worker is assembling evidence for the epoch: an assembly in flight would
+    write its earlier read back. The correction lives on the idea, so an epoch that re-judges
+    extraction builds the idea afresh and can find the same wrong match again.
+
+    Returns the idea now holding the new key (the survivor after a merge). Raises
+    ``ValueError``, having written nothing, for an unknown idea, a retired epoch, a disease
+    without a ``mondo_id``, a disease with no name to key by or a blank reason. Flushes only."""
     idea = await db.get(LandscapeIdea, idea_id)
     if idea is None:
         raise ValueError(f"no idea {idea_id}")
@@ -762,23 +785,32 @@ async def unmatch_disease(
     new_disease = {k: v for k, v in disease.items() if k not in ("mondo_id", "orpha_code")}
     new_disease["label"] = name
     new_disease["provisional_key"] = normalize.provisional_key("disease", name)
-    new_disease["unmatched"] = {
+    record = {
         "mondo_id": disease["mondo_id"], "label": disease.get("label"),
         "reason": reason, "on": today,
     }
     facets = _facets(idea, disease=new_disease)
     stored = idea.normalization or {}
-    normalization = _normalization(facets)
+    normalization = {**_normalization(facets), UNMATCHED_DISEASE: record}
     if "checked_on" in stored:
         normalization["checked_on"] = stored["checked_on"]
     new_key = idea_key(facets, senior_lab=(idea.agent or {}).get("lab_key"))
-    epoch_id = idea.epoch_id
+    epoch_id, old_key = idea.epoch_id, idea.idea_key
     await _move(db, idea, new_key, {
         "disease": new_disease, "provisional": _is_provisional(facets),
-        "normalization": normalization, "evidence_status": _pending_status(),
+        "normalization": normalization,
+        # `worker._assemble` takes an idea only while `evidence_assembled_at` is null.
+        "evidence_status": _pending_status(), "evidence_assembled_at": None,
+        "evidence_summary": None, "data_flags": None,
     })
     survivor = await _by_key(db, epoch_id, new_key)
     assert survivor is not None
+    if survivor.id != idea_id:
+        # Merged: the corrected idea is gone, so the survivor carries the record.
+        survivor.normalization = {
+            **(survivor.normalization or {}), UNMATCHED_DISEASE: {**record, "merged_from": old_key},
+        }
+        await db.flush()
     return survivor
 
 

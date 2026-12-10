@@ -29,10 +29,11 @@ def _text_has(path: Path, pattern: re.Pattern) -> bool:
 
 
 def test_the_old_names_are_gone_outside_the_frozen_and_dated_files():
-    files = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.split()
-    assert len(files) > 1000
+    # NUL-separated: a path with a space or a quoted character is still one path.
+    files = [f for f in subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split("\0") if f]
+    assert len(files) > 1000 and all((ROOT / f).exists() for f in files[:50])
     hits = [
         f for f in files
         if (f in MAINTAINED or not f.startswith(ALLOWED))

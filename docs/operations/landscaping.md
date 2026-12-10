@@ -70,9 +70,11 @@ like the `blackbird-app` rename and the agent's supervisor command. Add this blo
   Edit landscaping's own files to keep the rule; never edit the frozen scout_hub files,
   `prompts/specialists/` or `blackbird-rubric.toml` for it (the golden masters pin them).
   After a deploy, check what the containers loaded and what each epoch holds (it exits 1 and
-  lists the lines when the rule is broken):
+  lists the lines when the rule is broken). Run it with the Scripps stack's own compose
+  command (its project, `docker-compose.scripps.yml` and `.env.scripps`), not the `$DC` this
+  document defines for production:
 
-      $DC run --rm landscape-worker python scripts/scripps_admin.py wording-check
+      <scripps compose> run --rm landscape-worker python scripts/scripps_admin.py wording-check
 
   It checks two things, because a model call never reads the files: a stage takes its prompt
   and personas from the snapshot stored on its epoch. "on disk" is what a new epoch would be
@@ -336,13 +338,18 @@ service at its own pace (D76). A shutdown lets a running fetch finish its slice.
 wording, a new epoch need not redo the early stages: `override-epoch --rejudge-from <stage>`
 makes it copy the stages before `<stage>` from the epoch it was built from and re-judge the rest.
 The command cannot tell whether a change was "only wording"; that is the operator's judgement,
-and the override's reason records it. Each step is checked before the next; all commands are
-`$DC run --rm landscape-worker python scripts/scripps_admin.py …`.
+and the override's reason records it. Each step is checked before the next.
+
+This is for the Scripps stack. "The stack's compose command" below means that stack's own
+(project `copi-scripps`, `docker-compose.scripps.yml`, env file `.env.scripps`), never the
+`$DC` this document defines for production; the admin commands are
+`<stack's compose command> run --rm landscape-worker python scripts/scripps_admin.py …`.
+Steps 3 to 5 are run while the worker is disabled.
 
 1. Commit, build the image from that commit (untracked files do not reach an image) and get it
    to the host.
-2. In the env file set `LANDSCAPE_ENABLED=false` and `LANDSCAPE_REJECT_AUDIT_SIZE=0`, then
-   recreate the worker. Disabled, it validates its inputs, makes the candidate epoch and only
+2. In the stack's env file set `LANDSCAPE_ENABLED=false` and `LANDSCAPE_REJECT_AUDIT_SIZE=0`,
+   then recreate the worker. Disabled, it validates its inputs, makes the candidate epoch and only
    polls. The audit setting keeps the daily reject audit from re-asking the screen and triage
    prompts (about $1.25 a day) on stages this run reuses.
    *Check:* `wording-check` prints "on disk: … 0 line(s)" and 0 lines for the candidate; the
@@ -352,7 +359,8 @@ and the override's reason records it. Each step is checked before the next; all 
    *Check:* `SELECT source FROM landscape_sources WHERE enabled` returns no row.
 4. Apply any record correction that the copy should carry, in the active epoch: for a wrong
    disease match, `unmatch-disease --idea <uuid> --reason …`. Ideas of the same disease,
-   direction and nested targets then fold at the next cut.
+   direction and nested targets then fold at the next cut. The idea's database evidence is
+   cleared and assembled again once the worker runs (lookups only, no model call).
 5. `override-epoch --epoch <candidate> --rejudge-from cut --reason …` (`--actor-orcid` only on a
    stack that has accounts).
    *Check:* it prints "re-judges from cut; copied: screen, extract, triage".
@@ -368,7 +376,18 @@ and the override's reason records it. Each step is checked before the next; all 
 
    Only `deep`, `deep_extract`, `rerank`, `similarity` and `label` may appear (the `rerank`
    calls include the cut's tie-break): no `screen`, `extract`, `triage` or `audit`.
-   `wording-check` must exit 0, and the pages must show the new epoch.
+   `wording-check` must exit 0. It reads prompts, not what the models wrote, so also check
+   the new epoch's own text, which is what the re-run was for; both counts must be 0:
+
+       SELECT
+         (SELECT count(*) FROM landscape_deep d JOIN landscape_epochs e ON e.id = d.epoch_id
+           WHERE e.status = 'active' AND d::text ~* 'blackbird|incubation grant'),
+         (SELECT count(*) FROM landscape_consults c JOIN landscape_deep d ON d.id = c.deep_id
+           JOIN landscape_epochs e ON e.id = d.epoch_id
+           WHERE e.status = 'active' AND c::text ~* 'blackbird|incubation grant');
+
+   Then open the list: it must show the new epoch's cards, and a corrected idea must read its
+   own disease name.
 
 *Rollback.* Until step 6 activates, the old epoch is still the one the pages show: stopping
 the worker leaves the site as it was. Re-enable the sources and restore the audit size when

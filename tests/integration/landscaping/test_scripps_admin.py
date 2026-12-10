@@ -370,6 +370,42 @@ def test_main_exits_2_when_the_actor_is_missing_without_rejudge_from(monkeypatch
     assert "actor" in capsys.readouterr().err.lower()
 
 
+@pytest.mark.parametrize("argv", [
+    ["override-epoch", "--epoch", str(uuid.UUID(int=1)), "--reason", "r", "--rejudge-from", "cut"],
+    ["unmatch-disease", "--idea", str(uuid.UUID(int=2)), "--reason", "r"],
+])
+def test_main_exits_2_when_either_new_command_is_refused(monkeypatch, capsys, argv):
+    """The command line reaches the functions with what was typed, and their refusal is the
+    message on stderr with exit 2."""
+    @contextlib.asynccontextmanager
+    async def no_session():
+        yield None
+
+    seen = {}
+
+    async def refuse(db, **kwargs):
+        seen.update(kwargs)
+        raise ValueError("an invented refusal")
+
+    monkeypatch.setattr(scripps_admin, "_session_factory", lambda: no_session)
+    monkeypatch.setattr(scripps_admin, "override_epoch", refuse)
+    monkeypatch.setattr(scripps_admin, "unmatch_disease", refuse)
+    assert scripps_admin.main(argv) == 2
+    assert capsys.readouterr().err.strip() == "an invented refusal"
+    if argv[0] == "override-epoch":
+        assert seen == {"epoch_id": uuid.UUID(int=1), "actor_orcid": None, "reason": "r",
+                        "rejudge_from": "cut"}
+    else:
+        assert seen == {"idea_id": uuid.UUID(int=2), "reason": "r"}
+
+
+def test_the_help_says_what_rejudge_from_does_not_check(capsys):
+    with pytest.raises(SystemExit):
+        scripps_admin._parser().parse_args(["override-epoch", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Not checked" in out and "worker is disabled" in out
+
+
 async def test_unmatch_disease_command_commits_and_reports(db_session, capsys):
     epoch = LandscapeEpoch(status="active", components={})
     db_session.add(epoch)
@@ -396,8 +432,10 @@ async def test_unmatch_disease_command_commits_and_reports(db_session, capsys):
     )
     assert idea.idea_key.endswith("prov:disease:invented fever")
     assert "mondo_id" not in idea.disease and idea.disease["label"] == "invented fever"
-    assert idea.disease["unmatched"]["reason"] == "Wrong term."
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", idea.disease["unmatched"]["on"])
+    assert "unrelated" not in str(idea.disease)
+    record = idea.normalization["disease_unmatched"]
+    assert record["reason"] == "Wrong term." and record["mondo_id"] == "MONDO:9999001"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", record["on"])
 
 
 async def test_unmatch_disease_command_refuses_an_unknown_idea(db_session, capsys):

@@ -338,6 +338,26 @@ Run: `ENGINE_REFUSAL_FALLBACK_ENABLED=false ./scripts/ci.sh` — exit 0, "40 sna
 
 ---
 
+## Changed after the audit (2026-12-10)
+
+The plan above is as approved. The audit of the merged work changed these points; the spec
+carries them:
+
+- `unmatch_disease` records the removed match under `normalization["disease_unmatched"]`, not
+  inside `disease` (the S6 and S9 dossiers print the disease record), also clears
+  `evidence_assembled_at`, `evidence_summary` and `data_flags` (the worker assembles only ideas
+  with a null `evidence_assembled_at`), and puts the record on the survivor after a merge.
+- `apply_recheck` keeps that record and never takes the removed match back.
+- `override_from` refuses a call that would copy nothing; its tests pin each refusal's message
+  and the similarity-only epoch that is accepted.
+- `worker._begin_rejudge` reads the epoch again before copying, and `_hold_failed` leaves an
+  overridden epoch alone, for an override that lands while a regression runs.
+- `test_main_exits_2_when_rejudge_from_is_refused` became
+  `test_main_exits_2_when_either_new_command_is_refused`; the size-zero audit test is in
+  `test_reject_audit_rescue.py`.
+- The run order names the Scripps stack's own compose command, and its last step checks the
+  new epoch's text as well as the ledger.
+
 ## After the plan
 
 The deploy and the re-run are the owner's (spec §7). Nothing in this plan starts the worker,

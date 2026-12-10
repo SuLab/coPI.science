@@ -1368,11 +1368,16 @@ async def _begin_rejudge(db_factory, loop: _Loop, epoch: LandscapeEpoch) -> None
         if not await regression.run_regression(db_factory, epoch.id):
             await _hold_failed(db_factory, epoch.id)
             return
-    changed = set(epoch.changed_stages or _ALL_STAGES)
-    unchanged = tuple(stage for stage in _ALL_STAGES if stage not in changed)
     async with db_factory() as db:
+        # Read again: an override may have narrowed the changed stages (``epochs.override_from``)
+        # since this loop read the epoch, a regression run later.
+        fresh = await db.get(LandscapeEpoch, epoch.id, populate_existing=True)
+        if fresh is None or fresh.status != "candidate" or fresh.rejudge_started_at is not None:
+            return
+        changed = set(fresh.changed_stages or _ALL_STAGES)
+        unchanged = tuple(stage for stage in _ALL_STAGES if stage not in changed)
         await epochs.copy_forward(
-            db, from_epoch=epoch.built_from_epoch_id, to_epoch=epoch.id, stages=unchanged,
+            db, from_epoch=fresh.built_from_epoch_id, to_epoch=fresh.id, stages=unchanged,
         )
     logger.info("epoch %s: re-judge begun, %d stage(s) copied forward", epoch.id, len(unchanged))
 
@@ -1393,7 +1398,8 @@ async def _regression_passed(db_factory, epoch: LandscapeEpoch) -> bool:
 async def _hold_failed(db_factory, epoch_id: uuid.UUID) -> None:
     async with db_factory() as db:
         current = await db.get(LandscapeEpoch, epoch_id, populate_existing=True)
-        if current is not None and current.status == "candidate":
+        # An override recorded while the regression ran stands: it is not held.
+        if current is not None and current.status == "candidate" and current.override_at is None:
             await epochs.hold(db, epoch_id, "the candidate failed its regression set (spec §10.4)")
 
 

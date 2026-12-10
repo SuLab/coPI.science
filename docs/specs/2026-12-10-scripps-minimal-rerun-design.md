@@ -121,9 +121,9 @@ kinds, so neither may add a report kind).
 `override-epoch` gains `--rejudge-from <stage>`.
 
 - **What it does.** On a candidate or held epoch whose re-judge has not begun
-  (`rejudge_started_at` is null) and which was built from another epoch, it sets
-  `changed_stages` to `<stage>` and every stage after it in pipeline order, then records the
-  override as today (`override_actor_id`, `override_at`). `_begin_rejudge` then copies the
+  (`rejudge_started_at` is null) and which was built from another epoch, it keeps as changed
+  those of the epoch's changed stages that are at or after `<stage>` in pipeline order, then
+  records the override as today (`override_actor_id`, `override_at`). `_begin_rejudge` then copies the
   earlier stages from the source epoch and, because the epoch is overridden, runs no regression
   set.
 - **The record.** `override_reason` holds the operator's reason, preceded by a sentence the
@@ -131,14 +131,18 @@ kinds, so neither may add a report kind).
   that epoch's prompts. The pipeline page already prints the reason and the changed stages.
 - **Refusals** (nothing written): an epoch that is active, retired or already re-judging; an
   epoch built from nothing; an unknown stage; a stage that is not already among the epoch's
-  changed stages (the action only narrows); a result whose copied stages would not be closed
-  upstream, which `copy_forward` cannot copy; an empty reason; an actor iD that is given but
+  changed stages (the action only narrows); a result that copies nothing (a plain override
+  does that); a result whose copied stages would not be closed upstream, which `copy_forward`
+  cannot copy; an empty reason; an actor iD that is given but
   unknown or not an admin's.
 - **The actor is optional with `--rejudge-from`.** The Scripps stack has no accounts (open
   view, owner 2026-11-23), and its first override was recorded with a reason and no actor. With
   no `--actor-orcid`, `override_actor_id` stays null and the record is the reason and the time;
   "who" is whoever holds the host. Without `--rejudge-from` the command requires the actor, as
   today.
+- **Run it while the worker is disabled.** `_begin_rejudge` reads the epoch again before it
+  copies, so an override that lands during a regression run still decides what is copied and
+  is not held if that regression fails; but the regression is then paid for.
 - Run again before the re-judge begins, it narrows further or repeats, and the record is
   rewritten. A worker restart keeps the narrowed candidate (`ensure_candidate` matches it by
   its inputs).
@@ -165,10 +169,14 @@ A new command, `unmatch-disease --idea <uuid> --reason <text>`.
   gives the disease the
   provisional key of its `standard_name` (else `as_written`), re-keys the idea through the
   existing `ideas._move` (which keeps the old key as an alias, so opportunity versions still
-  resolve), and marks its database evidence to be assembled again (no model call; the idea's
-  version does not change, so its triage row stays valid).
-- **The record.** The reason, the day and the removed match are stored on the idea in a way the
-  daily alias re-check does not erase. Where exactly is the builder's choice.
+  resolve), and clears its database evidence, which was assembled for the wrong disease, so
+  that the worker assembles it again (`evidence_assembled_at`, `evidence_summary`, `data_flags`
+  and `evidence_status`; no model call; the idea's version does not change, so its triage row
+  stays valid).
+- **The record.** The reason, the day and the removed match are stored on the idea under
+  `normalization["disease_unmatched"]`, which the daily re-check keeps. It is deliberately not
+  inside `disease`: the S6 and S9 dossiers print the whole disease record, and the removed
+  term must not reach a model.
 - **It stays corrected.** The daily re-check normalizes without PubTator input
   (`ideas.renormalized`), so the MeSH route cannot re-apply. The idea can match again only by
   name: "mpox", if Mondo comes to recognise it, or the paper's own phrase "poxvirus
@@ -188,8 +196,15 @@ A new command, `unmatch-disease --idea <uuid> --reason <text>`.
   unmatched disease the provisional key of its `standard_name` (`normalize.normalize_disease`).
 - **Refusals:** an unknown idea; an idea of a retired epoch; a disease with no `mondo_id`, or
   with neither a `standard_name` nor an `as_written` to key it by; an empty reason.
-- If the new key is already held by another idea of the epoch, `_move` merges the two. Not
-  expected here: the siblings have different agents.
+- If the new key is already held by another idea of the epoch, `_move` merges the two: the
+  surviving idea then carries the record, and a merge that brings documents changes its
+  version, so it is triaged again. Not expected here: the siblings have different agents.
+- The daily re-check never takes the removed match back, by whichever route its lookup finds
+  it (`ideas.apply_recheck`).
+- **Run it while the worker is disabled**: an evidence assembly in flight would write its
+  earlier read back.
+- **It does not outlive a re-extraction.** The correction is on the idea. An epoch that
+  re-judges `extract` builds its ideas from S3 again and can find the same wrong match.
 
 ## 7. Part 4: the run order
 
@@ -220,7 +235,8 @@ exact commands for the host go in the private run directory, not in this reposit
      `label` calls (the `rerank` calls include the cut's tie-break), and no `screen`, `extract`,
      `triage` or `audit`;
    - `wording-check` exits 0;
-   - no in-depth record or panel opinion of the active epoch matches the wording rule;
+   - no in-depth record or panel opinion of the active epoch names the funder or an
+     incubation grant (a query in the run order; `wording-check` reads prompts only);
    - the pages show the new epoch, and the mpox card reads "mpox", not "milker's nodule".
 
 A daily cap well under the present $300 is a cheap second guard for this run; $75 is proposed.
@@ -265,7 +281,8 @@ the worker leaves the site as it is today.
 - The corrected idea's `label` is set to its standard name, so the card reads "mpox" (§6.2).
 - The reject audit is switched off for the run by its own setting (§7 step 2).
 - `scripps-rubric.toml` becomes `scripps-1.0.1` for its comment edit.
-- The disease correction's record is a key `unmatched` inside the idea's `disease` JSON.
+- The disease correction's record is `normalization["disease_unmatched"]` (first drafted
+  inside `disease`; moved after review, because the dossiers print the disease record).
 
 ## 12. Decided after the first draft (owner, 2026-12-10)
 

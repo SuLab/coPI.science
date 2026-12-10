@@ -413,8 +413,14 @@ async def override_from(
 
     Raises ValueError, writing nothing, when the epoch is not a candidate or held epoch that was
     built from another and has not begun its re-judge; when ``from_stage`` is not one of its
-    changed stages; or when the copied stages would omit one upstream of a copied one (a changed
-    set that is not a pipeline tail). ``actor_id`` may be None (no accounts on this stack).
+    changed stages; when nothing would be copied (use ``override``); or when a copied stage
+    would have a re-judged stage upstream of it, which ``copy_forward`` cannot copy. An epoch
+    whose only changed stage has nothing downstream (``similarity``) is accepted.
+    ``actor_id`` may be None (no accounts on this stack).
+
+    Call it while the worker is disabled. ``_begin_rejudge`` reads the epoch again before it
+    copies, so an override made during a regression run still decides what is copied, but the
+    regression is then paid for.
     """
     epoch = await db.get(LandscapeEpoch, epoch_id, populate_existing=True)
     if epoch is None or epoch.status not in _UNACTIVATED:
@@ -434,10 +440,14 @@ async def override_from(
         )
     changed = [s for s in present if _STAGES.index(s) >= _STAGES.index(from_stage)]
     copied = tuple(s for s in _STAGES if s not in changed)
+    if not copied:
+        raise ValueError(
+            f"re-judging from {from_stage!r} copies nothing; override the epoch without a stage"
+        )
     if not _upstream_closed(set(copied)):
         raise ValueError(
             f"re-judging {', '.join(changed)} would copy a stage whose upstream stage is "
-            "re-judged; the changed stages must be a tail of the pipeline"
+            "re-judged"
         )
     note = (
         f"Re-judged from {from_stage}: {', '.join(copied)} copied from epoch {source_id}, "

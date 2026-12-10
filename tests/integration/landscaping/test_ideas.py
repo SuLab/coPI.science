@@ -6,6 +6,7 @@ evidence cache and normalization are faked. Every name and identifier is invente
 """
 import contextlib
 import itertools
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
@@ -578,9 +579,10 @@ WRONG_MATCH = {"as_written": "poxvirus infection", "standard_name": "mpox",
 MPOX_SIBLING = {"as_written": "monkeypox virus (MPXV)", "standard_name": "mpox",
                 "provisional_key": "prov:disease:mpox"}
 CORRECTED = {"as_written": "poxvirus infection", "standard_name": "mpox", "label": "mpox",
-             "mesh_id": "MESH:D011213", "provisional_key": "prov:disease:mpox",
-             "unmatched": {"mondo_id": "MONDO:0005850", "label": "milker's nodule",
-                           "reason": "Wrong term.", "on": "2026-12-10"}}
+             "mesh_id": "MESH:D011213", "provisional_key": "prov:disease:mpox"}
+# Kept under `normalization`, never inside `disease`: the dossiers print the disease record.
+REMOVED = {"mondo_id": "MONDO:0005850", "label": "milker's nodule",
+           "reason": "Wrong term.", "on": "2026-12-10"}
 
 
 async def _seed_wrong_match(
@@ -592,7 +594,10 @@ async def _seed_wrong_match(
     candidate["disease"] = dict(disease)
     idea_id = await _merge(db, epoch, await _doc(db), candidate)
     await db.execute(update(LandscapeIdea).where(LandscapeIdea.id == idea_id).values(
-        evidence_status={s: {"status": "done", "attempts": 1} for s in EVIDENCE_SOURCES}
+        evidence_status={s: {"status": "done", "attempts": 1} for s in EVIDENCE_SOURCES},
+        evidence_assembled_at=datetime(2026, 11, 24, tzinfo=UTC),
+        evidence_summary={"trials": {"milker's nodule": 2}},
+        data_flags={"same_target_in_clinic": {"raised": True}},
     ))
     return await _idea(db, idea_id)
 
@@ -600,6 +605,8 @@ async def _seed_wrong_match(
 async def test_unmatch_disease_rekeys_the_idea_and_keeps_the_old_key_as_an_alias(db_session):
     epoch = await _epoch(db_session)
     seeded = await _seed_wrong_match(db_session, epoch)
+    seeded.normalization = {**(seeded.normalization or {}), "checked_on": "2026-12-09"}
+    await db_session.flush()
     old_key, version_before = seeded.idea_key, seeded.version_hash
     assert version_before is not None and old_key.endswith("MONDO:0005850")
 
@@ -610,9 +617,17 @@ async def test_unmatch_disease_rekeys_the_idea_and_keeps_the_old_key_as_an_alias
     assert idea.id == seeded.id and idea.idea_key.endswith("prov:disease:mpox")
     assert idea.disease == CORRECTED
     assert idea.provisional is True and idea.normalization["disease"] is False
+    assert idea.normalization["disease_unmatched"] == REMOVED
+    assert idea.normalization["checked_on"] == "2026-12-09"   # the day's re-check stays done
     assert idea.version_hash == version_before
+    # The evidence assembled for the wrong disease is gone and the idea is one the worker's
+    # assembly pass takes again (it selects on a null `evidence_assembled_at`).
     assert all(s["status"] == "pending" for s in idea.evidence_status.values())
     assert len(idea.evidence_status) == len(EVIDENCE_SOURCES)
+    assert idea.evidence_assembled_at is None
+    assert idea.evidence_summary is None and idea.data_flags is None
+    # Nothing a dossier prints names the removed term.
+    assert "milker" not in json.dumps(idea.disease)
     assert (await ideas_mod._by_key(db_session, idea.epoch_id, old_key)).id == idea.id
     assert structured_line(idea).endswith("· mpox")
 
@@ -633,14 +648,16 @@ async def test_unmatch_disease_refuses_and_writes_nothing(db_session, case):
                "no mondo_id": "no Mondo disease match", "no name to key by": "no name",
                "blank reason": "reason"}[case]
     before = (seeded.idea_key, seeded.disease, seeded.provisional, seeded.normalization,
-              seeded.evidence_status)
+              seeded.evidence_status, seeded.evidence_assembled_at, seeded.evidence_summary,
+              seeded.data_flags)
 
     with pytest.raises(ValueError, match=message):
         await ideas_mod.unmatch_disease(db_session, idea_id, reason=reason, today="2026-12-10")
 
     after = await _idea(db_session, seeded.id)
     assert (after.idea_key, after.disease, after.provisional, after.normalization,
-            after.evidence_status) == before
+            after.evidence_status, after.evidence_assembled_at, after.evidence_summary,
+            after.data_flags) == before
     aliases = (await db_session.execute(
         select(LandscapeIdeaAlias).where(LandscapeIdeaAlias.epoch_id == epoch.id)
     )).scalars().all()
@@ -667,6 +684,9 @@ async def test_unmatch_disease_merges_into_the_idea_already_holding_the_new_key(
 
     assert idea.id == survivor_id
     assert await _idea(db_session, first.id) is None
+    # The corrected idea is gone, so the survivor carries the record of what was removed.
+    assert idea.normalization["disease_unmatched"] == {**REMOVED, "merged_from": old_key}
+    assert idea.disease == MPOX_SIBLING
     assert (await ideas_mod._by_key(db_session, epoch.id, old_key)).id == survivor_id
     cut = (await db_session.execute(
         select(LandscapeCut).where(LandscapeCut.epoch_id == epoch.id)
@@ -699,6 +719,43 @@ async def test_the_daily_recheck_keeps_the_correction(db_session, monkeypatch):
     assert after.disease == CORRECTED
     assert "mondo_id" not in after.disease
     assert after.normalization["checked_on"] == "2026-12-11"
+    assert after.normalization["disease_unmatched"] == REMOVED
+
+
+async def test_the_daily_recheck_never_takes_the_removed_match_back(db_session, monkeypatch):
+    """A wrong match that came from the name itself would be found again by the next day's
+    lookup. The re-check keeps the idea unmatched and its record; a different match is taken."""
+    async def loaded() -> None:
+        return None
+
+    monkeypatch.setattr(normalize, "ensure_loaded", loaded)
+    monkeypatch.setattr(normalize, "mondo_label", lambda mondo_id: "an invented Mondo name")
+    monkeypatch.setattr(normalize, "mondo_orpha", lambda mondo_id: None)
+    monkeypatch.setattr(normalize, "mondo_mesh", lambda mondo_id: None)
+    epoch = await _epoch(db_session)
+    seeded = await _seed_wrong_match(db_session, epoch, chemistry=False)
+    idea = await ideas_mod.unmatch_disease(
+        db_session, seeded.id, reason="Wrong term.", today="2026-12-10"
+    )
+    key = idea.idea_key
+    criteria = (await epochs.epoch_inputs(db_session, epoch.id)).criteria
+
+    monkeypatch.setattr(normalize, "mondo_label_match", lambda name: "MONDO:0005850")
+    [(idea_id, read)] = await recheck_reads(db_session, epoch_id=epoch.id, today="2026-12-11")
+    fields = await renormalized(read, criteria)
+    assert fields["disease"]["mondo_id"] == "MONDO:0005850"   # the lookup did find it again
+    assert await apply_recheck(db_session, Recheck(idea_id, read, fields, "2026-12-11")) is False
+    after = await _idea(db_session, seeded.id)
+    assert after.idea_key == key and after.disease == CORRECTED
+    assert after.normalization["disease_unmatched"] == REMOVED
+
+    monkeypatch.setattr(normalize, "mondo_label_match", lambda name: "MONDO:0002594")
+    [(idea_id, read)] = await recheck_reads(db_session, epoch_id=epoch.id, today="2026-12-12")
+    fields = await renormalized(read, criteria)
+    await apply_recheck(db_session, Recheck(idea_id, read, fields, "2026-12-12"))
+    after = await _idea(db_session, seeded.id)
+    assert after.disease["mondo_id"] == "MONDO:0002594" and after.idea_key.endswith("MONDO:0002594")
+    assert after.normalization["disease_unmatched"] == REMOVED
 
 
 def _ranked(idea: LandscapeIdea, rank: int) -> cut_stage._Ranked:

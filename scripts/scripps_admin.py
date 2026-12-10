@@ -28,12 +28,16 @@ Commands:
                   that they were judged under the earlier epoch's prompts. The command does
                   not check that those prompts changed only in wording: that is the
                   operator's judgement. ``--actor-orcid`` is optional with it (this stack has
-                  no accounts); the record is then the reason and the time
+                  no accounts); the record is then the reason and the time. Refused when
+                  nothing would be copied. Run it while the worker is disabled
   unmatch-disease remove one idea's wrong disease match (``ideas.unmatch_disease``): the idea
                   goes back to its extracted disease name, unmatched, keeps its old key as
                   an alias, has its database evidence assembled again, and carries the
-                  reason, the day and the removed match. Ideas of the same disease, direction
-                  and nested targets then fold at the next cut
+                  reason, the day and the removed match (outside the disease record, so no
+                  model reads the removed term). Ideas of the same disease, direction and
+                  nested targets then fold at the next cut. Run it while the worker is
+                  disabled. The correction is on the idea: an epoch that re-judges extraction
+                  builds the idea afresh
   disable-source  set a ``landscape_sources`` row's ``enabled`` to false
   batch-probe     whether the key's account accepts Message Batches: prints ``api <batch id>``
                   (the one-request batch is cancelled) or ``sync <error>``
@@ -167,7 +171,9 @@ async def unmatch_disease(db: AsyncSession, *, idea_id: uuid.UUID, reason: str) 
     """Remove the wrong disease match of idea ``idea_id`` through ``ideas.unmatch_disease``,
     stamped with today's UTC date, and commit. Prints ``idea <id>: disease match <mondo id>
     (<label>) removed; key is now <key>`` for the run log; ``<id>`` is the surviving idea's
-    when the new key was already another idea's and the two merged. Raises ValueError for a
+    when the new key was already another idea's and the two merged (the survivor then carries
+    the record, and a merge that brought documents changes its version, so it is triaged
+    again). Raises ValueError for a
     blank reason or an idea ``ideas.unmatch_disease`` refuses."""
     reason = _required(reason, "A reason")
     today = datetime.now(UTC).date().isoformat()
@@ -232,8 +238,16 @@ def _parser() -> argparse.ArgumentParser:
     o.add_argument("--epoch", required=True, type=uuid.UUID)
     o.add_argument("--actor-orcid")
     o.add_argument("--reason", required=True)
-    o.add_argument("--rejudge-from", choices=epochs._STAGES)
-    u = sub.add_parser("unmatch-disease")
+    o.add_argument(
+        "--rejudge-from", choices=epochs._STAGES,
+        help="re-judge only from this stage on and copy the earlier stages from the epoch this "
+             "one was built from. Not checked: that the copied stages' prompts changed only in "
+             "wording is your judgement. Run it while the worker is disabled.",
+    )
+    u = sub.add_parser(
+        "unmatch-disease",
+        help="remove one idea's wrong disease match; run it while the worker is disabled",
+    )
     u.add_argument("--idea", required=True, type=uuid.UUID)
     u.add_argument("--reason", required=True)
     d = sub.add_parser("disable-source")

@@ -549,10 +549,16 @@ async def test_override_from_narrows_the_changed_stages_and_records_what_was_cop
     )
 
 
-@pytest.mark.parametrize("case", [
-    "active", "retired", "already re-judging", "built from nothing", "unknown stage",
-    "stage not changed", "not a pipeline tail",
-])
+# Each refusal with a phrase of its own message, so the test shows which one fired.
+_OVERRIDE_FROM_REFUSALS = {
+    "active": "not an unactivated candidate", "retired": "not an unactivated candidate",
+    "already re-judging": "has begun its re-judge", "built from nothing": "built from no epoch",
+    "unknown stage": "unknown stage", "stage not changed": "not among",
+    "not a pipeline tail": "upstream stage is re-judged", "copies nothing": "copies nothing",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_OVERRIDE_FROM_REFUSALS))
 async def test_override_from_refuses_and_writes_nothing(db_session, case):
     kw: dict = {}
     status, from_stage = "candidate", "cut"
@@ -570,6 +576,9 @@ async def test_override_from_refuses_and_writes_nothing(db_session, case):
         # Re-judging screen and deep but copying extract: extract's upstream, screen, is not.
         kw["changed_stages"] = ["screen", "deep"]
         from_stage = "screen"
+    elif case == "copies nothing":
+        # Every stage changed, re-judging from the first: a plain override, not this one.
+        from_stage = "screen"
     source, candidate = await _built_from(
         db_session, status=status, source_status="retired", **kw
     )
@@ -580,7 +589,7 @@ async def test_override_from_refuses_and_writes_nothing(db_session, case):
         )
     before = {f: getattr(await _fresh(db_session, candidate.id), f) for f in _ROW_FIELDS}
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=_OVERRIDE_FROM_REFUSALS[case]):
         await override_from(
             db_session, candidate.id, actor_id=None, reason="An invented reason.",
             from_stage=from_stage,
@@ -588,6 +597,20 @@ async def test_override_from_refuses_and_writes_nothing(db_session, case):
 
     after = await _fresh(db_session, candidate.id)
     assert {f: getattr(after, f) for f in _ROW_FIELDS} == before
+
+
+async def test_override_from_accepts_an_epoch_whose_one_changed_stage_has_nothing_downstream(
+    db_session,
+):
+    """A change to the similarity prompt alone makes this candidate. It is not a tail of the
+    pipeline, and it is legitimate: every other stage is copied."""
+    _, candidate = await _built_from(db_session, changed_stages=["similarity"])
+    copied = await override_from(
+        db_session, candidate.id, actor_id=None, reason="An invented reason.",
+        from_stage="similarity",
+    )
+    assert copied == ("screen", "extract", "triage", "cut", "deep", "rerank", "label", "final")
+    assert (await _fresh(db_session, candidate.id)).changed_stages == ["similarity"]
 
 
 async def test_override_from_a_held_epoch_returns_it_to_candidate(db_session):
