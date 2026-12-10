@@ -1371,7 +1371,11 @@ async def _begin_rejudge(db_factory, loop: _Loop, epoch: LandscapeEpoch) -> None
     async with db_factory() as db:
         # Read again: an override may have narrowed the changed stages (``epochs.override_from``)
         # since this loop read the epoch, a regression run later.
-        fresh = await db.get(LandscapeEpoch, epoch.id, populate_existing=True)
+        # Locked until `copy_forward` commits: an override arriving now waits, then finds the
+        # re-judge begun and is refused, instead of narrowing a copy already made.
+        fresh = await db.get(
+            LandscapeEpoch, epoch.id, populate_existing=True, with_for_update=True
+        )
         if fresh is None or fresh.status != "candidate" or fresh.rejudge_started_at is not None:
             return
         changed = set(fresh.changed_stages or _ALL_STAGES)

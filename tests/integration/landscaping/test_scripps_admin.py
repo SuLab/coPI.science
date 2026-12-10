@@ -433,7 +433,7 @@ async def test_unmatch_disease_command_commits_and_reports(db_session, capsys):
     assert idea.idea_key.endswith("prov:disease:invented fever")
     assert "mondo_id" not in idea.disease and idea.disease["label"] == "invented fever"
     assert "unrelated" not in str(idea.disease)
-    record = idea.normalization["disease_unmatched"]
+    [record] = idea.normalization["disease_unmatched"]
     assert record["reason"] == "Wrong term." and record["mondo_id"] == "MONDO:9999001"
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", record["on"])
 

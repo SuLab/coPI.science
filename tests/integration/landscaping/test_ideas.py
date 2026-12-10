@@ -617,7 +617,7 @@ async def test_unmatch_disease_rekeys_the_idea_and_keeps_the_old_key_as_an_alias
     assert idea.id == seeded.id and idea.idea_key.endswith("prov:disease:mpox")
     assert idea.disease == CORRECTED
     assert idea.provisional is True and idea.normalization["disease"] is False
-    assert idea.normalization["disease_unmatched"] == REMOVED
+    assert idea.normalization["disease_unmatched"] == [REMOVED]
     assert idea.normalization["checked_on"] == "2026-12-09"   # the day's re-check stays done
     assert idea.version_hash == version_before
     # The evidence assembled for the wrong disease is gone and the idea is one the worker's
@@ -685,7 +685,7 @@ async def test_unmatch_disease_merges_into_the_idea_already_holding_the_new_key(
     assert idea.id == survivor_id
     assert await _idea(db_session, first.id) is None
     # The corrected idea is gone, so the survivor carries the record of what was removed.
-    assert idea.normalization["disease_unmatched"] == {**REMOVED, "merged_from": old_key}
+    assert idea.normalization["disease_unmatched"] == [{**REMOVED, "merged_from": old_key}]
     assert idea.disease == MPOX_SIBLING
     assert (await ideas_mod._by_key(db_session, epoch.id, old_key)).id == survivor_id
     cut = (await db_session.execute(
@@ -719,7 +719,7 @@ async def test_the_daily_recheck_keeps_the_correction(db_session, monkeypatch):
     assert after.disease == CORRECTED
     assert "mondo_id" not in after.disease
     assert after.normalization["checked_on"] == "2026-12-11"
-    assert after.normalization["disease_unmatched"] == REMOVED
+    assert after.normalization["disease_unmatched"] == [REMOVED]
 
 
 async def test_the_daily_recheck_never_takes_the_removed_match_back(db_session, monkeypatch):
@@ -747,7 +747,7 @@ async def test_the_daily_recheck_never_takes_the_removed_match_back(db_session, 
     assert await apply_recheck(db_session, Recheck(idea_id, read, fields, "2026-12-11")) is False
     after = await _idea(db_session, seeded.id)
     assert after.idea_key == key and after.disease == CORRECTED
-    assert after.normalization["disease_unmatched"] == REMOVED
+    assert after.normalization["disease_unmatched"] == [REMOVED]
 
     monkeypatch.setattr(normalize, "mondo_label_match", lambda name: "MONDO:0002594")
     [(idea_id, read)] = await recheck_reads(db_session, epoch_id=epoch.id, today="2026-12-12")
@@ -755,7 +755,69 @@ async def test_the_daily_recheck_never_takes_the_removed_match_back(db_session, 
     await apply_recheck(db_session, Recheck(idea_id, read, fields, "2026-12-12"))
     after = await _idea(db_session, seeded.id)
     assert after.disease["mondo_id"] == "MONDO:0002594" and after.idea_key.endswith("MONDO:0002594")
-    assert after.normalization["disease_unmatched"] == REMOVED
+    assert after.normalization["disease_unmatched"] == [REMOVED]
+
+    # A second removal is added to the first, and the re-check then refuses both.
+    again = await ideas_mod.unmatch_disease(
+        db_session, seeded.id, reason="Also wrong.", today="2026-12-13"
+    )
+    second = {"mondo_id": "MONDO:0002594", "label": "an invented Mondo name",
+              "reason": "Also wrong.", "on": "2026-12-13"}
+    assert again.normalization["disease_unmatched"] == [REMOVED, second]
+    for taken_back in ("MONDO:0005850", "MONDO:0002594"):
+        monkeypatch.setattr(normalize, "mondo_label_match", lambda name, found=taken_back: found)
+        [(idea_id, read)] = await recheck_reads(
+            db_session, epoch_id=epoch.id, today=f"2026-12-14-{taken_back}"
+        )
+        fields = await renormalized(read, criteria)
+        await apply_recheck(db_session, Recheck(idea_id, read, fields, f"2026-12-14-{taken_back}"))
+        after = await _idea(db_session, seeded.id)
+        assert "mondo_id" not in after.disease, taken_back
+        assert after.normalization["disease_unmatched"] == [REMOVED, second], taken_back
+
+
+async def test_a_later_merge_carries_the_removed_match_to_the_surviving_idea(db_session):
+    """Any merge (the re-check's, a lab unification's) deletes the merged idea. What was removed
+    from it stays removed on the idea that survives, beside that idea's own records."""
+    epoch = await _epoch(db_session)
+    corrected = await ideas_mod.unmatch_disease(
+        db_session, (await _seed_wrong_match(db_session, epoch)).id,
+        reason="Wrong term.", today="2026-12-10",
+    )
+    other = _chem()
+    other["disease"] = {"as_written": "another invented disease", "standard_name": "invented b",
+                        "provisional_key": "prov:disease:invented b"}
+    survivor = await _idea(db_session, await _merge(db_session, epoch, await _doc(db_session), other))
+    own = {"mondo_id": "MONDO:9999777", "label": "an earlier wrong term", "reason": "r",
+           "on": "2026-12-01"}
+    survivor.normalization = {**(survivor.normalization or {}), "disease_unmatched": [own]}
+    await db_session.flush()
+    assert survivor.id != corrected.id
+
+    await ideas_mod._merge_into(db_session, corrected, survivor)
+
+    after = await _idea(db_session, survivor.id)
+    assert after.normalization["disease_unmatched"] == [own, REMOVED]
+    assert await _idea(db_session, corrected.id) is None
+
+
+async def test_unmatch_disease_waits_for_a_triage_that_is_owed_or_in_flight(db_session):
+    """The correction clears the idea's evidence. A triage row not yet sent would be sent with
+    none, so the command refuses until that row has ended."""
+    epoch = await _epoch(db_session)
+    seeded = await _seed_wrong_match(db_session, epoch)
+    row = LandscapeTriage(idea_id=seeded.id, idea_version=seeded.version_hash, epoch_id=epoch.id,
+                          status="pending")
+    db_session.add(row)
+    await db_session.flush()
+    with pytest.raises(ValueError, match="triage is still owed or in flight"):
+        await ideas_mod.unmatch_disease(db_session, seeded.id, reason="Wrong term.", today="2026-12-10")
+    assert (await _idea(db_session, seeded.id)).disease == WRONG_MATCH
+
+    row.status = "done"
+    await db_session.flush()
+    idea = await ideas_mod.unmatch_disease(db_session, seeded.id, reason="Wrong term.", today="2026-12-10")
+    assert idea.disease == CORRECTED
 
 
 def _ranked(idea: LandscapeIdea, rank: int) -> cut_stage._Ranked:

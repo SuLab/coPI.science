@@ -347,7 +347,10 @@ carries them:
   inside `disease` (the S6 and S9 dossiers print the disease record), also clears
   `evidence_assembled_at`, `evidence_summary` and `data_flags` (the worker assembles only ideas
   with a null `evidence_assembled_at`), and puts the record on the survivor after a merge.
-- `apply_recheck` keeps that record and never takes the removed match back.
+- `apply_recheck` keeps that record and never takes the removed match back. The record is a
+  list, and `_merge_into` carries it to the surviving idea of any later merge.
+- `unmatch_disease` refuses while the idea's triage is owed or in flight.
+- `_begin_rejudge` locks the epoch row from its re-read to `copy_forward`'s commit.
 - `override_from` refuses a call that would copy nothing; its tests pin each refusal's message
   and the similarity-only epoch that is accepted.
 - `worker._begin_rejudge` reads the epoch again before copying, and `_hold_failed` leaves an

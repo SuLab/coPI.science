@@ -173,8 +173,9 @@ A new command, `unmatch-disease --idea <uuid> --reason <text>`.
   that the worker assembles it again (`evidence_assembled_at`, `evidence_summary`, `data_flags`
   and `evidence_status`; no model call; the idea's version does not change, so its triage row
   stays valid).
-- **The record.** The reason, the day and the removed match are stored on the idea under
-  `normalization["disease_unmatched"]`, which the daily re-check keeps. It is deliberately not
+- **The record.** The reason, the day and the removed match are added to a list on the idea,
+  `normalization["disease_unmatched"]`, which the daily re-check keeps and any later merge
+  carries to the surviving idea. It is deliberately not
   inside `disease`: the S6 and S9 dossiers print the whole disease record, and the removed
   term must not reach a model.
 - **It stays corrected.** The daily re-check normalizes without PubTator input
@@ -195,7 +196,9 @@ A new command, `unmatch-disease --idea <uuid> --reason <text>`.
   extraction. It cannot be avoided by keying the idea differently: the daily re-check gives an
   unmatched disease the provisional key of its `standard_name` (`normalize.normalize_disease`).
 - **Refusals:** an unknown idea; an idea of a retired epoch; a disease with no `mondo_id`, or
-  with neither a `standard_name` nor an `as_written` to key it by; an empty reason.
+  with neither a `standard_name` nor an `as_written` to key it by; an empty reason; an idea
+  whose triage at its current version is still owed or in flight (it would be sent with the
+  evidence just cleared).
 - If the new key is already held by another idea of the epoch, `_move` merges the two: the
   surviving idea then carries the record, and a merge that brings documents changes its
   version, so it is triaged again. Not expected here: the siblings have different agents.

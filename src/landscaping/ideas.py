@@ -41,7 +41,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import Text, cast, or_, select, update
+from sqlalchemy import Text, cast, exists, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -609,6 +609,15 @@ async def _merge_into(db: AsyncSession, src: LandscapeIdea, dst: LandscapeIdea) 
     variants += [v for v in src.modality_variants or [] if v not in variants]
     dst.modality_variants = variants or None
     dst.in_current_cut = dst.in_current_cut or src.in_current_cut
+    carried = _removed_matches(src)
+    if carried:
+        # A disease match removed from `src` (`unmatch_disease`) stays removed on `dst`.
+        dst.normalization = {
+            **(dst.normalization or {}),
+            UNMATCHED_DISEASE: _removed_matches(dst) + [
+                r for r in carried if r not in _removed_matches(dst)
+            ],
+        }
     await db.delete(src)
     await db.flush()
     if incoming - before:
@@ -714,10 +723,10 @@ async def apply_recheck(db: AsyncSession, recheck: Recheck) -> bool:
     ):
         return False
     fields = dict(recheck.fields)
-    removed = (idea.normalization or {}).get(UNMATCHED_DISEASE)
+    removed = _removed_matches(idea)
     if (
         removed and isinstance(fields.get("disease"), dict)
-        and fields["disease"].get("mondo_id") == removed.get("mondo_id")
+        and fields["disease"].get("mondo_id") in {r.get("mondo_id") for r in removed}
     ):
         # The match `unmatch_disease` removed is not taken back, by whichever route the
         # lookup found it again.
@@ -736,10 +745,17 @@ async def apply_recheck(db: AsyncSession, recheck: Recheck) -> bool:
     return True
 
 
-#: The key of ``normalization`` under which `unmatch_disease` records the match it removed.
-#: Outside ``disease`` on purpose: the S6 and S9 dossiers print the whole disease record, and
-#: the removed term must not reach a model.
+#: The key of ``normalization`` under which `unmatch_disease` records the matches it removed,
+#: a list, oldest first. Outside ``disease`` on purpose: the S6 and S9 dossiers print the whole
+#: disease record, and a removed term must not reach a model.
 UNMATCHED_DISEASE = "disease_unmatched"
+
+
+def _removed_matches(idea: LandscapeIdea) -> list[dict]:
+    """The disease matches `unmatch_disease` removed from the idea, or carried to it by a
+    merge; [] when there are none."""
+    stored = (idea.normalization or {}).get(UNMATCHED_DISEASE)
+    return [r for r in stored if isinstance(r, dict)] if isinstance(stored, list) else []
 
 
 async def unmatch_disease(
@@ -750,11 +766,12 @@ async def unmatch_disease(
 
     The disease loses ``mondo_id`` and ``orpha_code`` (``mesh_id`` stays: it is the document's
     own annotation) and takes ``label`` and its provisional key from ``standard_name``, else
-    ``as_written``. The removed match, the ``reason`` and ``today`` are recorded under
-    ``normalization[UNMATCHED_DISEASE]``; `apply_recheck` keeps that record and never takes the
-    removed match back. The idea is re-keyed through `_move`, which keeps the old key as an
-    alias, or merged into the idea already holding the new key, which then carries the record
-    (a merge that brings new documents changes that idea's version, as any merge does). The
+    ``as_written``. The removed match, the ``reason`` and ``today`` are added to the list
+    under ``normalization[UNMATCHED_DISEASE]``; `apply_recheck` keeps that list and never takes
+    a removed match back, and `_merge_into` carries it to the surviving idea. The idea is
+    re-keyed through `_move`, which keeps the old key as an alias, or merged into the idea
+    already holding the new key, which then carries the record (a merge that brings new
+    documents changes that idea's version, as any merge does). The
     database evidence assembled for the wrong disease is cleared and marked to be assembled
     again; ``version_hash`` is not touched.
 
@@ -764,7 +781,9 @@ async def unmatch_disease(
 
     Returns the idea now holding the new key (the survivor after a merge). Raises
     ``ValueError``, having written nothing, for an unknown idea, a retired epoch, a disease
-    without a ``mondo_id``, a disease with no name to key by or a blank reason. Flushes only."""
+    without a ``mondo_id``, a disease with no name to key by, a blank reason, or an idea whose
+    triage at its current version is still owed or in flight (it would be sent with the
+    evidence just cleared). Flushes only."""
     idea = await db.get(LandscapeIdea, idea_id)
     if idea is None:
         raise ValueError(f"no idea {idea_id}")
@@ -782,6 +801,14 @@ async def unmatch_disease(
     reason = (reason or "").strip()
     if not reason:
         raise ValueError("a reason is required")
+    T = LandscapeTriage
+    if await db.scalar(select(exists().where(
+        T.idea_id == idea.id, T.idea_version == idea.version_hash,
+        T.status.in_(("pending", "submitting", "submitted", "running")),
+    ))):
+        raise ValueError(
+            f"idea {idea_id}: its triage is still owed or in flight; run this once it has ended"
+        )
     new_disease = {k: v for k, v in disease.items() if k not in ("mondo_id", "orpha_code")}
     new_disease["label"] = name
     new_disease["provisional_key"] = normalize.provisional_key("disease", name)
@@ -791,7 +818,7 @@ async def unmatch_disease(
     }
     facets = _facets(idea, disease=new_disease)
     stored = idea.normalization or {}
-    normalization = {**_normalization(facets), UNMATCHED_DISEASE: record}
+    normalization = {**_normalization(facets), UNMATCHED_DISEASE: [*_removed_matches(idea), record]}
     if "checked_on" in stored:
         normalization["checked_on"] = stored["checked_on"]
     new_key = idea_key(facets, senior_lab=(idea.agent or {}).get("lab_key"))
@@ -808,7 +835,8 @@ async def unmatch_disease(
     if survivor.id != idea_id:
         # Merged: the corrected idea is gone, so the survivor carries the record.
         survivor.normalization = {
-            **(survivor.normalization or {}), UNMATCHED_DISEASE: {**record, "merged_from": old_key},
+            **(survivor.normalization or {}),
+            UNMATCHED_DISEASE: [*_removed_matches(survivor), {**record, "merged_from": old_key}],
         }
         await db.flush()
     return survivor
