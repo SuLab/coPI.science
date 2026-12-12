@@ -4881,8 +4881,18 @@ class SimulationEngine:
 
         logger.info("[%s] PI reopened closed thread %s with %s", agent_id, thread_ts, other_id)
 
-    async def _mark_thread_decisions_reopened(self, thread_id: str) -> None:
-        """Stamp reopened_at on every ThreadDecision row for this thread.
+    async def _mark_thread_decisions_reopened(
+        self, thread_id: str, *, restamp_decision_id: uuid.UUID | None = None,
+    ) -> None:
+        """Stamp reopened_at on every not-yet-stamped ThreadDecision row for this thread.
+
+        ``restamp_decision_id`` names one row to stamp with the current time even
+        if it already carries a stamp. The web-guidance reopen passes the decision
+        its review was filed on: ``_sync_proposal_reviews_from_db`` treats a
+        guidance review as spent once that decision's ``reopened_at`` is at or
+        after the review's ``reviewed_at``, so the stamp must postdate the review
+        even when an earlier reopen (a PI posting in the thread) already stamped
+        the row.
 
         Durable counterpart to discarding thread_id from _closed_thread_ids /
         _db_reopened_thread_ids: without this, _rebuild_agent_state has no way
@@ -4905,7 +4915,7 @@ class SimulationEngine:
                 now = datetime.now(UTC)
                 changed = False
                 for row in rows:
-                    if row.reopened_at is None:
+                    if row.reopened_at is None or row.id == restamp_decision_id:
                         row.reopened_at = now
                         changed = True
                 if changed:
@@ -6304,7 +6314,9 @@ class SimulationEngine:
         migration 0028) and ``posted_at`` is on every log entry, so the spent
         count is DERIVED here rather than stored: no column and no hot-path
         write. Shared by both rebuild loops so a roster flip and a restart
-        cannot disagree about one thread's budget.
+        derive one thread's budget the same way. They can still be handed
+        different reopen instants in one case; see the note where
+        ``_rebuild_one_agent_state`` builds ``reopened_at_by_thread``.
         """
         return sum(1 for h in history if h.posted_at < reopened_at)
 
@@ -6654,7 +6666,10 @@ class SimulationEngine:
                     # reach the 12-message timeout close across restarts.
                     # already_minted (below) independently prevents a
                     # duplicate persisted guidance row; this seed prevents the
-                    # budget regrant.
+                    # budget regrant. The sync's own spent-guidance test
+                    # (reviewed decision stamped at or after the review) now
+                    # skips the same reviews, so this seed is a second guard
+                    # for a still-open thread, not the only one.
                     self._db_reopened_thread_ids.update(reopened_thread_ids)
             except Exception as exc:
                 logger.warning("Failed to load thread decisions: %s", exc)
@@ -7036,10 +7051,15 @@ class SimulationEngine:
                 # restart must not disagree about one thread's remaining
                 # replies. MAX over the rows because a thread can carry
                 # several decision rows from repeated propose/reopen cycles
-                # and _mark_thread_decisions_reopened only stamps the ones
-                # still NULL, so the newest stamp is the reopen that granted
-                # the budget in force. That is the same row
-                # _rebuild_agent_state picks via latest_for_thread.
+                # and _mark_thread_decisions_reopened stamps the ones still
+                # NULL, so the newest stamp is the reopen that granted the
+                # budget in force. That is normally the same row
+                # _rebuild_agent_state picks via latest_for_thread. The one
+                # exception: a web-guidance reopen also restamps the decision
+                # its review was filed on. If that is an older row of a
+                # thread that is already open, MAX here reads the new reopen
+                # while a restart reads the newest row's earlier stamp and
+                # counts the budget from the earlier reopen.
                 reopened_at_by_thread: dict[str, float] = {}
                 for r in reopened_rows:
                     if r.reopened_at is None:
@@ -8109,9 +8129,11 @@ class SimulationEngine:
                         ProposalReview.agent_id,
                         ProposalReview.rating,
                         ProposalReview.comment,
+                        ProposalReview.reviewed_at,
                         ThreadDecision.thread_id,
                         ThreadDecision.channel,
                         ThreadDecision.refined_in_channel,
+                        ThreadDecision.reopened_at,
                     )
                     .join(ThreadDecision, ProposalReview.thread_decision_id == ThreadDecision.id)
                 )
@@ -8143,12 +8165,32 @@ class SimulationEngine:
             # reopens were handled by the private-channel migration flow;
             # resurrecting the legacy public-thread reopen would undo the
             # privacy guarantee.
-            reopen_guidance: dict[tuple[str, str], tuple[str, str]] = {}
+            #
+            # Guidance is one-shot: a review is SPENT once its own decision
+            # carries a reopened_at at or after the review's reviewed_at,
+            # i.e. the thread was reopened after the PI filed it. The reopen
+            # below writes exactly that stamp on the reviewed decision
+            # (_mark_thread_decisions_reopened, restamp_decision_id), and it
+            # outlives the re-close, which the _db_reopened_thread_ids seed
+            # does not: the rebuild seeds that set from each thread's NEWEST
+            # decision only, and a re-close writes a newer row with
+            # reopened_at NULL. Without this condition the same review
+            # reopened its thread once per process start, for as long as the
+            # review row existed.
+            #
+            # The comparison is against reviewed_at, not "any stamp", so
+            # guidance filed AFTER an earlier reopen of the same decision (a
+            # PI posted in the thread, then used the dashboard) is still
+            # delivered once. Both timestamps come from one host clock.
+            reopen_guidance: dict[tuple[str, str], tuple[str, str, uuid.UUID]] = {}
             for r in rows:
-                if r.rating == 0 and r.comment and r.refined_in_channel is None:
-                    reopen_guidance[(r.agent_id, r.thread_id)] = (
-                        _strip_reopen_prefix(r.comment), r.channel,
-                    )
+                if r.rating != 0 or not r.comment or r.refined_in_channel is not None:
+                    continue
+                if r.reopened_at is not None and r.reopened_at >= r.reviewed_at:
+                    continue
+                reopen_guidance[(r.agent_id, r.thread_id)] = (
+                    _strip_reopen_prefix(r.comment), r.channel, r.thread_decision_id,
+                )
 
             # Migrated reopens (refined_in_channel set) handle their guidance in
             # the private channel, not the public thread. Collect the channel id
@@ -8187,7 +8229,8 @@ class SimulationEngine:
             # the reviewed flag (which may already be True from a prior sync).
             # Dedupe by thread_id within this pass so that if the PI reviewed
             # both sides of the pair, we only reopen the thread once.
-            newly_reopened: list[tuple[Agent, str, str, str]] = []  # agent, other_id, thread_id, guidance
+            # agent, other_id, thread_id, guidance, reviewed thread_decision_id
+            newly_reopened: list[tuple[Agent, str, str, str, uuid.UUID]] = []
             seen_reopens: set[str] = set()
             for agent in self.agents.values():
                 for proposal in agent.state.pending_proposals:
@@ -8197,11 +8240,12 @@ class SimulationEngine:
                         continue
                     key = (agent.agent_id, proposal.thread_id)
                     if key in reopen_guidance:
-                        guidance, _channel = reopen_guidance[key]
+                        guidance, _channel, reviewed_decision_id = reopen_guidance[key]
                         seen_reopens.add(proposal.thread_id)
-                        newly_reopened.append(
-                            (agent, proposal.other_agent_id, proposal.thread_id, guidance)
-                        )
+                        newly_reopened.append((
+                            agent, proposal.other_agent_id, proposal.thread_id,
+                            guidance, reviewed_decision_id,
+                        ))
 
             # Update memory for agents whose proposals were just reviewed
             for agent, other_id in newly_reviewed:
@@ -8209,7 +8253,7 @@ class SimulationEngine:
                 await self._update_agent_memory(agent, event)
 
             # Reopen threads where PI provided guidance (rating=0)
-            for agent, other_id, thread_id, guidance in newly_reopened:
+            for agent, other_id, thread_id, guidance, reviewed_decision_id in newly_reopened:
                 channel = None
                 for p in agent.state.pending_proposals:
                     if p.thread_id == thread_id:
@@ -8250,7 +8294,9 @@ class SimulationEngine:
 
                 # Reopen the thread for both agents
                 self._closed_thread_ids.discard(thread_id)
-                await self._mark_thread_decisions_reopened(thread_id)
+                await self._mark_thread_decisions_reopened(
+                    thread_id, restamp_decision_id=reviewed_decision_id,
+                )
                 existing_count = len(self.message_log.get_thread_history(thread_id))
 
                 agent.state.active_threads[thread_id] = ThreadState(

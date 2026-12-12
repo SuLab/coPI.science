@@ -2536,7 +2536,13 @@ class TestWebGuidanceReopenMintIsIdempotentAcrossRestarts:
     not once per restart. If `_db_reopened_thread_ids` reset to
     empty on every process start, this whole block would re-run unconditionally
     on the first post-restart tick and re-append another copy of the same
-    guidance message forever."""
+    guidance message forever.
+
+    The stand-in row keeps ``reopened_at=None`` across both passes, which models
+    a reopen whose ``reopened_at`` stamp never reached the database (the stamp is
+    best-effort). With the stamp written, the review is spent and the second pass
+    does not re-enter the block at all; `tests/integration/test_state_rebuild.py`
+    covers that against a real database."""
 
     def _engine_with_pending_reopen(self):
         import uuid as uuid_mod
@@ -2554,6 +2560,7 @@ class TestWebGuidanceReopenMintIsIdempotentAcrossRestarts:
         rows = [_Row(
             agent_id="a", rating=0, comment="please refine the budget",
             thread_id="100.0", channel="priv-chan", refined_in_channel=None,
+            reopened_at=None,
         )]
 
         class _FakeDB:
@@ -5434,6 +5441,7 @@ class TestRemainingLogEntryWritersStampVisibility:
         rows = [_Row(
             agent_id="a", rating=0, comment="please refine the budget",
             thread_id="100.0", channel="priv-chan", refined_in_channel=None,
+            reopened_at=None,
         )]
 
         class _FakeDB:

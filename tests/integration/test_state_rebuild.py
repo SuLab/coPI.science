@@ -20,6 +20,7 @@ pass is what puts the rows in the log, so testing the second without the first
 would test a rebuild of an empty log.
 """
 
+import logging
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -1620,4 +1621,242 @@ async def test_a_roster_flip_never_subscribes_an_undiscovered_channel(db_session
     assert "su-priv" not in readded.state.subscribed_channels, (
         "a channel this engine process has never discovered "
         "(_channel_id_map has no entry for it) must never be subscribed"
+    )
+
+
+
+_SYNC_FAILED = "Proposal review sync failed"
+
+
+def _assert_the_sync_did_not_fail(caplog):
+    """`_sync_proposal_reviews_from_db` swallows every exception at DEBUG.
+
+    A test that asserts "nothing was reopened" would pass on a sync that raised
+    on its first line, so each test below captures DEBUG and calls this.
+    """
+    failed = [r.getMessage() for r in caplog.records if _SYNC_FAILED in r.getMessage()]
+    assert not failed, f"the sync raised and was swallowed: {failed}"
+
+
+async def test_a_restart_does_not_re_reopen_a_thread_that_was_reopened_and_closed_again(
+    db_session, caplog,
+):
+    """A rating=0 (reopen-with-guidance) review is one-shot.
+
+    The reopen it triggers stamps ``reopened_at`` on the decision it reviewed. Once the
+    two agents close the thread again, the NEWEST decision row has no ``reopened_at``,
+    so the rebuild (which reads only the newest row) files the thread as closed and
+    leaves it out of ``_db_reopened_thread_ids``. The review row is still there. Before
+    the fix the next sync tick matched it on (agent_id, thread_id) alone and reopened
+    the thread again -- once per process start, for as long as the review row existed
+    (three production threads, every restart from 2026-09-17 to 2026-12-11).
+
+    Rows mirror production's shape: the review sits on the FIRST decision and predates
+    that decision's stamp, the re-close names the two agents in the opposite order, and
+    the stored comment carries the ``[Reopened] `` prefix the web route writes.
+    """
+    caplog.set_level(logging.DEBUG, logger="src.agent.simulation")
+    run = await factories.make_simulation_run(db_session)
+    pi = await factories.make_user(db_session)
+    root_ts = await _stored_thread(db_session, run, replies=2)
+    guidance = "please revisit the budget line"
+    now = datetime.now(UTC)
+    pi_ts = f"{float(root_ts) + 100:.6f}"
+    await factories.make_agent_message(
+        db_session, run=run, agent_id=None,
+        channel_id="C1", channel_name="general",
+        message_ts=pi_ts, thread_ts=root_ts, posted_at=float(pi_ts),
+        content=guidance, sender_name="PI (via web)", is_bot=False,
+    )
+    reviewed = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="su", agent_b="wiseman", outcome="proposal",
+        summary_text="a shared aim",
+        decided_at=now - timedelta(days=4), reopened_at=now - timedelta(days=2),
+    )
+    db_session.add(ProposalReview(
+        thread_decision_id=reviewed.id, agent_id="su", user_id=pi.id,
+        rating=0, comment=f"[Reopened] {guidance}", submitted_via="web",
+        reviewed_at=now - timedelta(days=3),
+    ))
+    reclose = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="wiseman", agent_b="su", outcome="no_proposal",
+        decided_at=now - timedelta(days=1),
+    )
+    await db_session.flush()
+
+    eng = _engine_for(db_session, run.id)
+    await eng._rebuild_state_from_db()
+    await eng._rebuild_agent_state()
+
+    # Preconditions. Without them the assertions below could pass with the reopen
+    # block never having been offered this thread at all.
+    assert root_ts in eng._closed_thread_ids
+    assert root_ts not in eng._db_reopened_thread_ids
+    assert root_ts in {p.thread_id for p in eng.agents["su"].state.pending_proposals}, (
+        "the reviewing agent must carry a pending proposal for this thread, or the "
+        "reopen loop has nothing to match the review against"
+    )
+
+    await eng._sync_proposal_reviews_from_db()
+
+    _assert_the_sync_did_not_fail(caplog)
+    for aid in AGENT_IDS:
+        assert root_ts not in eng.agents[aid].state.active_threads, (
+            f"{aid}: guidance already acted on in an earlier process reopened the "
+            "thread again after a restart"
+        )
+    assert root_ts in eng._closed_thread_ids
+    await db_session.refresh(reclose)
+    assert reclose.reopened_at is None, (
+        "the re-close decision was stamped reopened: the spent guidance fired again"
+    )
+
+
+async def test_guidance_on_a_newer_proposal_still_reopens_after_older_guidance_was_spent(
+    db_session, caplog,
+):
+    """Control: spent guidance on one decision must not swallow guidance on another.
+
+    A thread whose first proposal was reopened with guidance (spent: that decision was
+    stamped after its review) and which then closed with a SECOND proposal must still
+    reopen when the PI files guidance on that second proposal -- and must carry the new
+    guidance, not the spent one. A rule keyed on the thread ("it was reopened once
+    already") would swallow the second reopen.
+    """
+    caplog.set_level(logging.DEBUG, logger="src.agent.simulation")
+    run = await factories.make_simulation_run(db_session)
+    pi = await factories.make_user(db_session)
+    root_ts = await _stored_thread(db_session, run, replies=2)
+    now = datetime.now(UTC)
+    first = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="su", agent_b="wiseman", outcome="proposal",
+        summary_text="first aim",
+        decided_at=now - timedelta(days=4), reopened_at=now - timedelta(days=2),
+    )
+    second = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="wiseman", agent_b="su", outcome="proposal",
+        summary_text="second aim", decided_at=now - timedelta(days=1),
+    )
+    db_session.add(ProposalReview(
+        thread_decision_id=second.id, agent_id="su", user_id=pi.id,
+        rating=0, comment="[Reopened] new guidance", submitted_via="web",
+        reviewed_at=now - timedelta(hours=1),
+    ))
+    await db_session.flush()
+    db_session.add(ProposalReview(
+        thread_decision_id=first.id, agent_id="su", user_id=pi.id,
+        rating=0, comment="[Reopened] spent guidance", submitted_via="web",
+        reviewed_at=now - timedelta(days=3),
+    ))
+    await db_session.flush()
+
+    eng = _engine_for(db_session, run.id)
+    await eng._rebuild_state_from_db()
+    await eng._rebuild_agent_state()
+    assert root_ts in eng._closed_thread_ids
+
+    await eng._sync_proposal_reviews_from_db()
+
+    _assert_the_sync_did_not_fail(caplog)
+    thread = eng.agents["su"].state.active_threads.get(root_ts)
+    assert thread is not None, "guidance on the newer proposal did not reopen the thread"
+    assert thread.pi_context == "new guidance"
+    assert root_ts in eng.agents["wiseman"].state.active_threads
+    await db_session.refresh(second)
+    assert second.reopened_at is not None
+    guidance_entries = [
+        e.content for e in eng.message_log._entries
+        if e.thread_ts == root_ts and e.sender_name == "PI (via web)"
+    ]
+    assert guidance_entries == ["new guidance"]
+
+
+async def test_guidance_filed_after_an_earlier_reopen_is_delivered_once_then_spent(
+    db_session, caplog,
+):
+    """A stamp that PREDATES the review does not spend it; the reopen's own stamp does.
+
+    Every reopen path stamps every unstamped decision row of the thread, including the
+    Slack-native one (a PI posts in the closed thread). So a decision can already carry
+    ``reopened_at`` when the PI later files web guidance on it. That guidance was never
+    delivered and must reopen the thread -- a rule of "any stamp means spent" would drop
+    it silently. Delivering it must move the reviewed decision's stamp past the review,
+    or the same guidance would fire again after the next re-close and restart: the
+    loop this file's first reopen test pins, by another route.
+    """
+    caplog.set_level(logging.DEBUG, logger="src.agent.simulation")
+    run = await factories.make_simulation_run(db_session)
+    pi = await factories.make_user(db_session)
+    root_ts = await _stored_thread(db_session, run, replies=2)
+    now = datetime.now(UTC)
+    reviewed_at = now - timedelta(hours=1)
+    stamped_before_the_review = now - timedelta(days=2)
+    decision = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="su", agent_b="wiseman", outcome="proposal",
+        summary_text="a shared aim",
+        decided_at=now - timedelta(days=4), reopened_at=stamped_before_the_review,
+    )
+    first_reclose = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="wiseman", agent_b="su", outcome="no_proposal",
+        decided_at=now - timedelta(days=1),
+    )
+    db_session.add(ProposalReview(
+        thread_decision_id=decision.id, agent_id="su", user_id=pi.id,
+        rating=0, comment="[Reopened] late guidance", submitted_via="web",
+        reviewed_at=reviewed_at,
+    ))
+    await db_session.flush()
+
+    eng = _engine_for(db_session, run.id)
+    await eng._rebuild_state_from_db()
+    await eng._rebuild_agent_state()
+    assert root_ts in eng._closed_thread_ids
+
+    await eng._sync_proposal_reviews_from_db()
+
+    _assert_the_sync_did_not_fail(caplog)
+    thread = eng.agents["su"].state.active_threads.get(root_ts)
+    assert thread is not None, (
+        "guidance filed after an earlier reopen of the same decision was dropped"
+    )
+    assert thread.pi_context == "late guidance"
+    await db_session.refresh(decision)
+    await db_session.refresh(first_reclose)
+    assert decision.reopened_at >= reviewed_at, (
+        "the reviewed decision's stamp still predates the review, so the next "
+        f"process would deliver the same guidance again: {decision.reopened_at}"
+    )
+    assert first_reclose.reopened_at is not None
+
+    # The agents close the thread again, then the process restarts.
+    second_reclose = await factories.make_thread_decision(
+        db_session, run=run, thread_id=root_ts, channel="general",
+        agent_a="su", agent_b="wiseman", outcome="no_proposal",
+        decided_at=datetime.now(UTC) + timedelta(seconds=1),
+    )
+    await db_session.flush()
+
+    restarted = _engine_for(db_session, run.id)
+    await restarted._rebuild_state_from_db()
+    await restarted._rebuild_agent_state()
+    assert root_ts in restarted._closed_thread_ids
+    assert root_ts not in restarted._db_reopened_thread_ids
+
+    caplog.clear()
+    await restarted._sync_proposal_reviews_from_db()
+
+    _assert_the_sync_did_not_fail(caplog)
+    for aid in AGENT_IDS:
+        assert root_ts not in restarted.agents[aid].state.active_threads, (
+            f"{aid}: delivered guidance fired again after the re-close and restart"
+        )
+    await db_session.refresh(second_reclose)
+    assert second_reclose.reopened_at is None, (
+        "the second re-close was stamped reopened: the delivered guidance fired again"
     )
